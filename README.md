@@ -76,4 +76,4 @@ cargo build --locked -p epistle-server -p epistle-desktop
 python3 tests/smoke.py
 ```
 
-After dependency fetching, Cargo accepts `--offline`. The smoke test uses a temporary Unix socket and database. See [the development plan](PLAN.md) for limitations and next steps.
+After dependency fetching, Cargo accepts `--offline`. The smoke test uses a temporary Unix socket and database. See [the six-phase roadmap](PLAN.md) for limitations and next steps.
