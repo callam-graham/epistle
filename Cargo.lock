@@ -1577,7 +1577,8 @@ version = "0.1.0"
 dependencies = [
  "epistle-client",
  "epistle-protocol",
- "serde_json",
+ "serde",
+ "thiserror 2.0.27",
  "uniffi",
 ]
 

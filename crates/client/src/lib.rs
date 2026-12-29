@@ -105,6 +105,13 @@ pub struct Session {
     dirty: Arc<AtomicBool>,
 }
 impl Session {
+    pub fn cached_user(&self) -> Result<String, Error> {
+        let user = Cache::load(&self.db)?.inbox.user;
+        if user.is_empty() {
+            return Err("Sync before creating a room".into());
+        }
+        Ok(user)
+    }
     pub fn pair(server: &str, code: &str) -> Result<String, String> {
         let client = Client::builder()
             .timeout(Duration::from_secs(10))
@@ -147,6 +154,61 @@ impl Session {
     }
 
     pub fn open(server: String, token: String, root: &Path) -> Result<Self, Error> {
+        Self::open_with_live(server, token, root, true)
+    }
+    /// Commit both notification actions before scheduling network work. A
+    /// broadcast receiver must be able to finish even when the VPN is down.
+    pub fn queue_notification(
+        &self,
+        chat: u64,
+        through: u64,
+        reply: Option<String>,
+    ) -> Result<(), Error> {
+        let _lock = self.lock.lock().map_err(|_| "sync interrupted")?;
+        let mut cache = Cache::load(&self.db)?;
+        let target = cache
+            .inbox
+            .chats
+            .iter()
+            .find(|c| c.id == chat && !c.archived && c.kind != epistle_protocol::Kind::Quick)
+            .ok_or("conversation unavailable")?;
+        if !target
+            .messages
+            .iter()
+            .any(|m| m.id == through && m.author != cache.inbox.user && !m.body.is_empty())
+        {
+            return Err("message unavailable".into());
+        }
+        if let Some(body) = reply {
+            if body.trim().is_empty() || body.len() > 16384 {
+                return Err("invalid reply".into());
+            }
+            let mut item = serde_json::to_value(Command::Send {
+                chat,
+                body,
+                reply_to: Some(through),
+            })?;
+            item["request_id"] = Uuid::new_v4().to_string().into();
+            cache.queue.push(item);
+        }
+        cache
+            .queue
+            .push(serde_json::to_value(Command::Read { chat, through })?);
+        cache.save(&self.db)?;
+        self.dirty.store(true, Ordering::Release);
+        Ok(())
+    }
+    pub fn register_push(&self, endpoint: &str) -> Result<(), String> {
+        self.post("push", &serde_json::json!({"endpoint":endpoint}))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    pub fn open_with_live(
+        server: String,
+        token: String,
+        root: &Path,
+        live: bool,
+    ) -> Result<Self, Error> {
         let url = server.trim_end_matches('/').to_string();
         let token = token.trim().to_string();
         if token.is_empty() {
@@ -170,7 +232,9 @@ impl Session {
                 .open(root.join(name))?;
             let db = Arc::new(Database::builder().create_file(file)?);
             let dirty = Arc::new(AtomicBool::new(true));
-            live::listen(&url, &token, Arc::downgrade(&dirty));
+            if live {
+                live::listen(&url, &token, Arc::downgrade(&dirty));
+            }
             Ok(Self {
                 http,
                 url,

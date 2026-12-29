@@ -19,6 +19,8 @@ pub fn now() -> u64 {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Registry {
+    #[serde(default)]
+    pub endpoints: BTreeMap<String, String>,
     pub users: BTreeSet<String>,
     pub devices: BTreeMap<String, String>,
     codes: BTreeMap<String, (String, u64)>,

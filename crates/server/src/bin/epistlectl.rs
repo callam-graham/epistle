@@ -23,7 +23,9 @@ fn main() -> io::Result<()> {
                 }
             }
             Some("pair") => return r.issue(value).map(Some),
-            Some("revoke") if r.devices.remove(value).is_some() => (),
+            Some("revoke") if r.devices.remove(value).is_some() => {
+                r.endpoints.remove(value);
+            }
             _ => return Err(io::Error::other(usage)),
         }
         Ok(None)

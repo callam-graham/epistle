@@ -59,17 +59,9 @@ The inbox shows unread counts, draft previews and muted conversations. Narrow wi
 | Esc | Leave the original message, cancel a reply or go back |
 | Tab / Shift Tab | Move between fields |
 
-## Android (arm64)
+## Android
 
-Install JDK 21, Android SDK 36, an NDK (tested with 26.3.11579264), cargo-ndk and the aarch64-linux-android Rust target. Set ANDROID_HOME. Regenerate bindings after Rust changes.
-
-```sh
-./android/build-rust.sh
-cd android
-./gradlew :app:assembleDebug
-```
-
-The APK is under app/build/outputs/apk/debug. For USB testing use `adb reverse tcp:8484 tcp:8484` and the default loopback URL. Enter a separate device token. Credentials are in memory only. The Rust client uses bundled public roots for HTTPS. Android Auto, background notifications and distribution are pending.
+See the [Android guide](android/README.md) for building and upgrading a signed APK, pairing, Google-independent UnifiedPush setup, Android Auto and device tests. Both apps now support pairing codes, rooms, replies and read receipts. Background delivery over a real VPN and car integration still require hardware verification.
 
 ## Devices and upgrades
 
@@ -83,7 +75,7 @@ target/debug/epistlectl data devices
 target/debug/epistlectl data revoke DEVICE_ID
 ```
 
-Pairing prints a single-use code valid for five minutes. Redeem it over a trusted connection with `POST /v2/pair` and JSON `{"code":"…"}`. The returned `token` is the device credential. The Linux pairing screen performs this exchange. Android still accepts a device token. Device IDs in the list are fingerprints. Revocation takes effect on the next request and live sockets check once per second. A disconnected device can still read its local cache until it reconnects. Revocation is not a remote wipe.
+Pairing prints a single-use code valid for five minutes. Redeem it over a trusted connection with `POST /v2/pair` and JSON `{"code":"…"}`. The returned `token` is the device credential. Both pairing screens perform this exchange. Device IDs in the list are fingerprints. Revocation takes effect on the next request and live sockets check once per second. A disconnected device can still read its local cache until it reconnects. Revocation is not a remote wipe.
 
 **Upgrading from v1.** Stop the old server and back up the entire data directory and token map. Start the new server once with the original `--devices` file before running the CLI. It imports the map into `devices.json.v2` as token hashes. Subsequent starts ignore the bootstrap file so revoked credentials stay revoked. Protect or retire the original plaintext map separately. The database automatically migrates the snapshot to per-conversation records and a journal in one transaction. Restore the backup to roll back. Legacy rooms with multiple members retain their members but have no owner because v1 never recorded the creator.
 
@@ -110,7 +102,7 @@ Send one command per `POST /v2/chat`. For sends, generate a new request ID per i
 {"op":"delete_quick","chat":7}
 ```
 
-An empty member list at room creation makes the room public to the household. Otherwise the creator owns a private room and initial members see all history. Owners manage moderators. Owners and moderators can invite or remove ordinary members. The invitee accepts under their own credentials. History before acceptance is hidden unless explicitly granted. Quick chats are owner-only. The desktop exposes invitations, replies and read receipts. Moderator changes and member removal still use the API.
+An empty member list at room creation makes the room public to the household. Otherwise the creator owns a private room and initial members see all history. Owners manage moderators. Owners and moderators can invite or remove ordinary members. The invitee accepts under their own credentials. History before acceptance is hidden unless explicitly granted. Quick chats are owner-only. Both clients expose invitations, replies and read receipts. Android also exposes moderator changes and member removal.
 
 ### Catch-up and offline use
 

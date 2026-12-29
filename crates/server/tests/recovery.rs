@@ -24,8 +24,15 @@ impl Lab {
         }
     }
     fn start(&mut self) {
+        self.start_with_push(None)
+    }
+    fn start_with_push(&mut self, base: Option<&str>) {
+        let mut server = Command::new(env!("CARGO_BIN_EXE_epistle-server"));
+        if let Some(base) = base {
+            server.args(["--push-base", base]);
+        }
         self.server = Some(
-            Command::new(env!("CARGO_BIN_EXE_epistle-server"))
+            server
                 .arg("--data")
                 .arg(&self.root)
                 .args(["--listen", &self.addr])
@@ -108,12 +115,15 @@ fn recovery() {
     phone.request(&Sync).unwrap();
     desktop.request(&Sync).unwrap();
     lab.stop();
-    let queued = phone.request(&send(1, Some(2))).unwrap();
+    phone
+        .queue_notification(1, 2, Some("Hello".into()))
+        .unwrap();
+    let queued = phone.request(&Sync).unwrap();
     assert!(queued.offline);
-    assert_eq!(queued.pending, 1);
+    assert_eq!(queued.pending, 2);
     drop(phone);
     let phone = lab.session(&a2);
-    assert_eq!(phone.request(&Sync).unwrap().pending, 1);
+    assert_eq!(phone.request(&Sync).unwrap().pending, 2);
     lab.start();
     for client in [&phone, &desktop, &bob] {
         let inbox = client.request(&Sync).unwrap();
@@ -202,4 +212,75 @@ fn recovery() {
     lab.stop();
     lab.start();
     assert!(bob.request(&Sync).is_err());
+}
+
+#[test]
+fn push_only_wakes_authorized_recipients_once() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let sink = TcpListener::bind("127.0.0.1:0").unwrap();
+    sink.set_nonblocking(true).unwrap();
+    let base = format!("http://{}/up/", sink.local_addr().unwrap());
+    let mut lab = Lab {
+        root: std::env::temp_dir().join(Uuid::new_v4().to_string()),
+        addr: TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string(),
+        server: None,
+    };
+    for user in ["Alice", "Bob", "Charlie"] {
+        lab.admin(&["user-add", user]);
+    }
+    lab.start_with_push(Some(&base));
+    let token = lab.pair("Alice");
+    let alice = lab.session(&token);
+    let bob = lab.session(&lab.pair("Bob"));
+    let other = lab.session(&lab.pair("Charlie"));
+    for (session, suffix) in [(&alice, "sender"), (&bob, "recipient"), (&other, "other")] {
+        session.register_push(&format!("{base}{suffix}")).unwrap();
+    }
+    let id = alice
+        .request(&Create {
+            kind: Kind::Direct,
+            title: "Private".into(),
+            members: vec!["Bob".into()],
+        })
+        .unwrap()
+        .created
+        .unwrap();
+    for _ in 0..2 {
+        reqwest::blocking::Client::new()
+            .post(format!("http://{}/v2/chat", lab.addr))
+            .bearer_auth(&token)
+            .json(&json!({"op":"send","chat":id,"body":"Private text","request_id":"one"}))
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    let (mut socket, _) = (0..100)
+        .find_map(|_| {
+            sleep(Duration::from_millis(20));
+            sink.accept().ok()
+        })
+        .unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut reader = BufReader::new(&socket);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut headers).unwrap() > 0)
+    }
+    assert!(headers.starts_with("POST /up/recipient HTTP/1.1"));
+    assert!(headers.to_lowercase().contains("content-length: 4"));
+    let mut body = [0; 4];
+    reader.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"sync");
+    socket
+        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    sleep(Duration::from_millis(150));
+    assert!(sink.accept().is_err());
 }

@@ -1,3 +1,4 @@
+mod push;
 mod storage;
 use axum::{
     Json, Router,
@@ -16,6 +17,7 @@ use surrealdb::{
 };
 use tokio::sync::{Mutex, watch};
 struct Server {
+    push: Option<push::Push>,
     root: PathBuf,
     db: Surreal<Db>,
     data: Mutex<storage::State>,
@@ -76,7 +78,20 @@ async fn write(
             _ => (),
         }
         let key = request.map(|id| format!("{device}:{id}"));
+        let sent = if let Command::Send { chat, .. } = &cmd {
+            Some(*chat)
+        } else {
+            None
+        };
+        let before = data.events.len();
         let id = data.commit(&s.db, &user, cmd, key).await?;
+        if data.events.len() != before
+            && let Some(push) = &s.push
+            && let Some(chat) = sent
+            && let Some(c) = data.store.chats.iter().find(|c| c.id == chat)
+        {
+            push.notify(&registry, c, &user);
+        }
         s.changes.send_replace(());
         Ok((id, user))
     })
@@ -215,6 +230,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     db.use_ns("epistle").use_db("chat").await?;
     let data = Mutex::new(storage::State::open(&db).await?);
     let state = Arc::new(Server {
+        push: arg("--push-base").ok().map(push::Push::new).transpose()?,
         root,
         db,
         data,
@@ -226,6 +242,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .route("/v2/live", get(live))
         .route("/v2/chat", post(v2))
         .route("/v2/sync", post(sync))
+        .route("/v2/push", post(push::register))
         .route("/v2/pair", post(pair))
         .with_state(state);
     let addr = arg("--listen")?;

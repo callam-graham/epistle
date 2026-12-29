@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Phases 1 and 2 complete.** Next up is the [Android notification experiment](#31-test-background-delivery-early) on a physical phone.
+**Phase 3 software implemented.** Physical phone, real distributor, battery and car checks are pending. See the [Android test guide](android/README.md).
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -66,19 +66,22 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 ### 3.1 Test background delivery early
 
-- [ ] Prototype self-hosted UnifiedPush over WireGuard on a phone without Google Play Services. Send opaque wakeups and fetch authorized content through the Rust client.
+- [x] Prototype opaque wakeups and authenticated fetches with a test distributor on a Google-free emulator.
+- [ ] Verify a self-hosted UnifiedPush distributor over WireGuard on a physical phone without Google Play Services.
 - [ ] Record notification latency, missed or duplicate alerts and overnight battery use in Doze, after reboot, and across VPN loss and recovery. Compare with foreground-only sync. Document manual refresh when no distributor is available.
 
 ### 3.2 Complete the phone client
 
-- [ ] Keep networking, persistence, retries and conversation state in Rust. Expose typed operations through UniFFI. Use Kotlin for Compose, lifecycle, platform credential storage and notifications.
-- [ ] Add pairing, inbox and room management, swipe-to-reply, read receipts, notification channels and lock-screen privacy. Preserve drafts through rotation and process recreation.
-- [ ] Verify foreground and background behavior on a physical arm64 device. Document a signed APK install and upgrade path.
+- [x] Keep networking, persistence, retries and conversation state in Rust. Expose typed operations through UniFFI. Use Kotlin for Compose, lifecycle, platform credential storage and notifications.
+- [x] Add pairing, inbox and room management, swipe-to-reply, read receipts, notification channels and lock-screen privacy. Preserve drafts through rotation and process recreation.
+- [ ] Verify foreground and background behavior on a physical arm64 device.
+- [x] Document a signed APK install and upgrade path.
 
 ### 3.3 Add optional car messaging
 
-- [ ] Follow the [Android Auto messaging guide](https://developer.android.com/training/cars/communication/notification-messaging). Implement MessagingStyle, voice reply via RemoteInput, mark-as-read and the automotive descriptor for eligible human chats.
-- [ ] Keep car integration optional. Exclude Wheatley commands and privileged approvals. Test with the Desktop Head Unit and then a parked vehicle.
+- [x] Follow the [Android Auto messaging guide](https://developer.android.com/training/cars/communication/notification-messaging). Implement MessagingStyle, voice reply via RemoteInput, mark-as-read and the automotive descriptor for eligible human chats.
+- [x] Keep car integration optional. Exclude Wheatley commands and privileged approvals.
+- [ ] Test with the Desktop Head Unit and then a parked vehicle.
 
 **Acceptance test.** A phone without Google services receives a message while idle, replies from its notification and catches up after VPN recovery without duplicate alerts. Separately, verify spoken reply and mark-as-read on an Android Auto setup. Record the two results independently.
 
