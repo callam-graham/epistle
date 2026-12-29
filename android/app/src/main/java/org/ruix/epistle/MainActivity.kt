@@ -16,6 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.epistle_android.exchange
+import uniffi.epistle_android.needsSync
+import androidx.compose.ui.platform.LocalContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +38,7 @@ private fun JSONObject.rows(key: String): List<JSONObject> {
 
 @Composable
 private fun Messenger() {
+    val directory = LocalContext.current.noBackupFilesDir.absolutePath
     var server by remember { mutableStateOf("http://127.0.0.1:8484") }
     var token by remember { mutableStateOf("") }
     var inbox by remember { mutableStateOf<JSONObject?>(null) }
@@ -52,15 +55,20 @@ private fun Messenger() {
     LaunchedEffect(pending, inbox != null) {
         val action = pending ?: run {
             if (inbox != null) {
-                delay(3000)
+                do { delay(500) } while (!needsSync())
                 pending = command("sync")
             }
             return@LaunchedEffect
         }
         val response = withContext(Dispatchers.IO) {
-            JSONObject(exchange(server.trim(), token, action.toString()))
+            JSONObject(exchange(server.trim(), token, directory, action.toString()))
         }
         error = response.optString("error")
+        if (error == "Device unauthorized") {
+            inbox = null
+            selected = null
+            token = ""
+        }
         if (error.isEmpty()) {
             inbox = response
             when (action.getString("op")) {
@@ -75,6 +83,16 @@ private fun Messenger() {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(chat?.getString("title") ?: "Epistle", style = MaterialTheme.typography.headlineMedium)
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        inbox?.let { state ->
+            val waiting = state.getInt("pending")
+            val failed = state.getInt("failed")
+            if (state.getBoolean("offline")) Text("Offline · showing saved messages")
+            if (waiting + failed > 0) {
+                TextButton({ pending = command("retry") }, enabled = ready) {
+                    Text("$waiting pending · $failed failed · Retry")
+                }
+            }
+        }
         if (inbox == null) {
             OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, enabled = ready)
             OutlinedTextField(token, { token = it }, label = { Text("Device token") },
@@ -112,7 +130,7 @@ private fun Messenger() {
             LazyColumn(Modifier.weight(1f), reverseLayout = true) {
                 items(chat.rows("messages").reversed()) { message ->
                     Text(message.getString("author"), color = MaterialTheme.colorScheme.primary)
-                    Text(message.getString("body"), Modifier.padding(bottom = 14.dp))
+                    Text(message.getString("body").ifEmpty { "Message deleted" }, Modifier.padding(bottom = 14.dp))
                 }
             }
             if (!saved) Row {

@@ -10,3 +10,10 @@ surrealdb = { version="=4.1.5", default-features=false, features=["kv-surrealkv"
 axum = { version="0.8", features=["ws"] }
 tokio = { version="1", features=["full"] }
 serde.workspace = true
+sha2 = "0.10"
+uuid = {version="1", features=["v4"]}
+
+[dev-dependencies]
+epistle-client.workspace = true
+reqwest = { version="0.12", default-features=false, features=["blocking","json","rustls-tls"] }
+tungstenite = "0.29"

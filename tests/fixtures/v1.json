@@ -1,0 +1,10 @@
+{
+  "next": 8,
+  "chats": [
+    {"id":1,"title":"General","kind":"room","members":[],"archived":false,"messages":[],"read":{}},
+    {"id":2,"title":"Trip","kind":"room","members":["Alice","Bob"],"archived":false,
+     "messages":[{"id":3,"author":"Alice","body":"Hello","reply_to":null,"sent_at":12},
+                 {"id":4,"author":"Bob","body":"Hi","reply_to":3,"sent_at":14}],"read":{"Alice":4}},
+    {"id":5,"title":"Question","kind":"quick","members":["Alice"],"archived":true,"messages":[],"read":{}}
+  ]
+}

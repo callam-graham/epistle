@@ -46,6 +46,7 @@ mod tests {
     use super::*;
     fn chat() -> Chat {
         Chat {
+            access: Default::default(),
             id: 1,
             title: "Question".into(),
             kind: Kind::Quick,

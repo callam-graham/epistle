@@ -21,6 +21,8 @@ pub struct Message {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default)]
+    pub access: Access,
     pub id: u64,
     pub title: String,
     pub kind: Kind,
@@ -31,20 +33,48 @@ pub struct Chat {
 }
 impl Chat {
     pub fn visible(&self, user: &str) -> bool {
-        (self.kind == Kind::Room && self.members.is_empty())
-            || self.members.iter().any(|m| m == user)
+        (self.kind == Kind::Room && self.access.public) || self.members.iter().any(|m| m == user)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Inbox {
     pub user: String,
     pub chats: Vec<Chat>,
+    #[serde(default)]
+    pub pending: usize,
+    #[serde(default)]
+    pub failed: usize,
+    #[serde(default)]
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Sync,
+    Retry,
+    Invite {
+        chat: u64,
+        user: String,
+        #[serde(default)]
+        history: bool,
+    },
+    Accept {
+        chat: u64,
+    },
+    Remove {
+        chat: u64,
+        user: String,
+    },
+    Moderator {
+        chat: u64,
+        user: String,
+        enabled: bool,
+    },
+    DeleteMessage {
+        chat: u64,
+        message: u64,
+    },
     Create {
         kind: Kind,
         title: String,
@@ -67,4 +97,47 @@ pub enum Command {
     DeleteQuick {
         chat: u64,
     },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Access {
+    pub public: bool,
+    pub owner: String,
+    pub moderators: Vec<String>,
+    pub since: BTreeMap<String, u64>,
+    pub invitations: BTreeMap<String, bool>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Delta {
+    pub deleted: Vec<u64>,
+    pub user: String,
+    pub cursor: u64,
+    pub visible: Vec<u64>,
+    pub invited: Vec<u64>,
+    pub changed: Vec<Chat>,
+    pub reset: bool,
+    pub more: bool,
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Resume {
+    pub cursor: u64,
+    pub last: BTreeMap<u64, u64>,
+}
+
+impl Command {
+    pub fn target(&self) -> Option<u64> {
+        use Command::*;
+        match self {
+            Sync | Retry | Create { .. } => None,
+            Invite { chat, .. }
+            | Accept { chat }
+            | Moderator { chat, .. }
+            | Remove { chat, .. }
+            | Send { chat, .. }
+            | Read { chat, .. }
+            | DeleteMessage { chat, .. }
+            | Archive { chat, .. }
+            | DeleteQuick { chat } => Some(*chat),
+        }
+    }
 }

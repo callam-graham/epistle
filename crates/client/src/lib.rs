@@ -1,37 +1,265 @@
 //! Blocking API. Call on a worker thread on all platforms.
-use epistle_protocol::{Command, Inbox};
+use epistle_protocol::{Command, Delta, Inbox, Resume};
+use redb::{Database, ReadableDatabase, TableDefinition};
 use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+const TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("account");
+#[derive(Default, Serialize, Deserialize)]
+struct Cache {
+    cursor: u64,
+    inbox: Inbox,
+    queue: Vec<Value>,
+    failed: Vec<Value>,
+}
+impl Cache {
+    fn save(&self, db: &Database) -> Result<(), Error> {
+        let bytes = serde_json::to_vec(self)?;
+        let tx = db.begin_write()?;
+        tx.open_table(TABLE)?.insert("state", bytes.as_slice())?;
+        tx.commit()?;
+        Ok(())
+    }
+    fn load(db: &Database) -> Result<Self, Error> {
+        let tx = db.begin_read()?;
+        let table = match tx.open_table(TABLE) {
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Self::default()),
+            other => other?,
+        };
+        let raw = table.get("state")?.ok_or("missing account")?;
+        Ok(serde_json::from_slice(raw.value())?)
+    }
+    fn resume(&self) -> Resume {
+        Resume {
+            cursor: self.cursor,
+            last: self
+                .inbox
+                .chats
+                .iter()
+                .map(|c| (c.id, c.messages.last().map_or(0, |m| m.id)))
+                .collect(),
+        }
+    }
+    fn merge(&mut self, d: Delta) {
+        self.inbox.user = d.user;
+        self.inbox.chats.retain(|c| d.visible.contains(&c.id));
+        // Never replay rejected writes after a later re-invitation.
+        self.failed.retain(|item| {
+            item["chat"]
+                .as_u64()
+                .is_some_and(|id| d.visible.contains(&id))
+        });
+        for mut page in d.changed {
+            if let Some(old) = self.inbox.chats.iter_mut().find(|c| c.id == page.id) {
+                let floor = page
+                    .access
+                    .since
+                    .get(&self.inbox.user)
+                    .copied()
+                    .unwrap_or(0);
+                old.messages.retain(|m| m.id > floor);
+                for m in &mut old.messages {
+                    if d.deleted.contains(&m.id) {
+                        m.body.clear()
+                    }
+                    if m.reply_to.is_some_and(|id| id <= floor) {
+                        m.reply_to = None
+                    }
+                }
+                old.messages.append(&mut page.messages);
+                page.messages = std::mem::take(&mut old.messages);
+                *old = page;
+            } else {
+                self.inbox.chats.push(page)
+            }
+        }
+        self.inbox.chats.sort_by_key(|c| c.id);
+        if !d.more {
+            self.cursor = d.cursor
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Session {
     http: Client,
     url: String,
     token: String,
+    db: Arc<Database>,
+    lock: Arc<Mutex<Instant>>,
+    dirty: Arc<AtomicBool>,
 }
 impl Session {
-    pub fn new(server: String, token: String) -> Result<Self, String> {
+    pub fn open(server: String, token: String, root: &Path) -> Result<Self, Error> {
+        let url = server.trim_end_matches('/').to_string();
+        let token = token.trim().to_string();
+        if token.is_empty() {
+            return Err("empty token".into());
+        }
         let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(12))
+            .timeout(Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            http,
-            url: format!("{}/v1/chat", server.trim_end_matches('/')),
-            token: token.trim().to_owned(),
-        })
+            .build()?;
+        std::fs::create_dir_all(root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let name = format!("{:x}.redb", Sha256::digest(format!("{url}\0{token}")));
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(root.join(name))?;
+            let db = Arc::new(Database::builder().create_file(file)?);
+            let dirty = Arc::new(AtomicBool::new(true));
+            live::listen(&url, &token, Arc::downgrade(&dirty));
+            Ok(Self {
+                http,
+                url,
+                token,
+                db,
+                dirty,
+                lock: Arc::new(Mutex::new(Instant::now())),
+            })
+        }
+    }
+    pub fn needs_sync(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+            || self
+                .lock
+                .try_lock()
+                .is_ok_and(|time| time.elapsed() > Duration::from_secs(15))
     }
     pub fn request(&self, cmd: &Command) -> Result<Inbox, String> {
-        let r = self
-            .http
-            .post(&self.url)
+        self.run(cmd).map_err(|e| e.to_string())
+    }
+    fn post(
+        &self,
+        path: &str,
+        v: &impl Serialize,
+    ) -> Result<reqwest::blocking::Response, reqwest::Error> {
+        self.http
+            .post(format!("{}/v2/{path}", self.url))
             .bearer_auth(&self.token)
-            .json(cmd)
-            .send()
-            .map_err(|e| e.to_string())?;
-        if !r.status().is_success() {
-            return Err(format!("Request failed ({})", r.status()));
+            .json(v)
+            .send()?
+            .error_for_status()
+    }
+    fn refresh(&self, c: &mut Cache) -> Result<(), Error> {
+        loop {
+            let d = self.post("sync", &c.resume())?.json::<Delta>()?;
+            if !c.inbox.user.is_empty() && c.inbox.user != d.user {
+                return Err("account changed".into());
+            }
+            // A re-invitation may grant older history. Restart that chat's page
+            // sequence instead of leaving a gap before the cached messages.
+            let expanded = d.changed.iter().any(|page| {
+                c.inbox.chats.iter().any(|old| {
+                    old.id == page.id
+                        && old.access.since.get(&d.user).copied().unwrap_or(0)
+                            > page.access.since.get(&d.user).copied().unwrap_or(0)
+                })
+            });
+            if (d.reset && c.cursor != 0) || expanded {
+                c.cursor = 0;
+                c.inbox = Inbox::default();
+                continue;
+            }
+
+            let more = d.more;
+            c.merge(d);
+            if !more {
+                break;
+            }
         }
-        r.json().map_err(|e| e.to_string())
+        Ok(())
+    }
+    fn run(&self, cmd: &Command) -> Result<Inbox, Error> {
+        let mut time = self.lock.lock().map_err(|_| "sync interrupted")?;
+        self.dirty.store(false, Ordering::Release);
+        let mut c = Cache::load(&self.db)?;
+        if let Command::Send { body, .. } = cmd
+            && (body.trim().is_empty() || body.len() > 16384)
+        {
+            return Err("Message must contain 1–16384 bytes".into());
+        }
+        let queued = matches!(
+            cmd,
+            Command::Send { .. } | Command::Read { .. } | Command::Retry
+        );
+        if matches!(cmd, Command::Retry) {
+            c.queue.append(&mut c.failed)
+        } else if queued {
+            let mut item = serde_json::to_value(cmd)?;
+            item["request_id"] = Uuid::new_v4().to_string().into();
+            c.queue.push(item);
+        }
+        if queued {
+            c.save(&self.db)?
+        }
+        let result = (|| -> Result<(), Error> {
+            if !queued && !matches!(cmd, Command::Sync) {
+                self.post("chat", cmd)?;
+            }
+            while let Some(item) = c.queue.first() {
+                match self.post("chat", item) {
+                    Ok(_) => {
+                        c.queue.remove(0);
+                    }
+                    Err(e)
+                        if e.status()
+                            .is_some_and(|s| matches!(s.as_u16(), 400 | 403 | 409 | 413 | 422)) =>
+                    {
+                        c.failed.push(c.queue.remove(0))
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                c.save(&self.db)?;
+            }
+            self.refresh(&mut c)
+        })();
+        *time = Instant::now();
+        c.inbox.offline = false;
+        if let Err(e) = result {
+            if let Some(http) = e.downcast_ref::<reqwest::Error>() {
+                if http.status().is_some_and(|s| s.as_u16() == 401) {
+                    Cache::default().save(&self.db)?;
+                    return Err("Device unauthorized".into());
+                }
+                if (http.is_connect()
+                    || http.is_timeout()
+                    || http.is_request()
+                    || http.status().is_some_and(|s| s.is_server_error()))
+                    && (queued || matches!(cmd, Command::Sync))
+                    && !c.inbox.user.is_empty()
+                {
+                    c = Cache::load(&self.db)?;
+                    c.inbox.offline = true;
+                } else {
+                    return Err(e);
+                }
+            } else {
+                return Err(e);
+            }
+        }
+        c.inbox.pending = c.queue.len();
+        c.inbox.failed = c.failed.len();
+        c.save(&self.db)?;
+        Ok(c.inbox)
     }
 }
+mod live;

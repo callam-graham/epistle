@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Start here:** [1.1 — Make sends safe to retry](#11-make-sends-safe-to-retry). Track work with the checkboxes below. Mark a phase complete when its acceptance test passes and record the evidence alongside it.
+**Phase 1 complete.** Next up is [the Linux desktop](#2-linux-desktop). The [Android notification experiment](#31-test-background-delivery-early) can proceed alongside it.
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The first goal is simple. Two people can keep a conversation going across Linux 
 | [5](#5-rich-messaging) | Images, animated GIFs, reactions and search | Reliable delivery and both client interfaces |
 | [6](#6-ruix-deployment-and-recovery) | Reproducible installation and tested recovery | Stable storage layout and release builds |
 
-Desktop and Android can progress together. Start the Android background-delivery experiment during phase 1. Media work can proceed while Wheatley's service API evolves. Neither Android Auto nor a live model should block a text-only homelab trial.
+Desktop and Android can progress together. Media work can proceed while Wheatley's service API evolves. Neither Android Auto nor a live model should block a text-only homelab trial.
 
 ## Starting point
 
@@ -23,31 +23,33 @@ Desktop and Android can progress together. Start the Android background-delivery
 - [x] Quick chat titles from first messages, archive, restore and deletion. A separate policy crate tests context selection. No messages go to a model yet.
 - [x] Unit tests for access and read positions plus a [restart smoke test](tests/smoke.py). See the [README](README.md) for build and test commands.
 
-The server currently rewrites one JSON snapshot per change. Both clients poll for the full inbox every three seconds. The WebSocket also sends snapshots. Use disposable data while these contracts change. The Android build still needs physical-device verification.
+The initial scaffold used full inbox polling. Phase 1 replaced that path with a durable outbox, WebSocket notifications and paged synchronization. See the [upgrade notes](README.md#devices-and-upgrades) before using an existing database.
 
 ## 1. Messaging foundation
 
 ### 1.1 Make sends safe to retry
 
-- [ ] Reproduce a lost acknowledgement in a test. Commit a message, drop the response, restart the server and retry the same request.
-- [ ] Generate a stable request ID in the Rust client before sending. Persist the authenticated device, request ID and result with the message. Reject reuse with different content.
-- [ ] Version the protocol and migrate the snapshot to per-conversation records and ordered events. Preserve IDs, memberships, replies, read positions and archived sessions. Test migration against a saved synthetic snapshot.
+- [x] Reproduce a lost acknowledgement in a test. Commit a message, drop the response, restart the server and retry the same request.
+- [x] Generate a stable request ID in the Rust client before sending. Persist the authenticated device, request ID and result with the message. Reject reuse with different content.
+- [x] Version the protocol and migrate the snapshot to per-conversation records and ordered events. Preserve IDs, memberships, replies, read positions and archived sessions. Test migration against a saved synthetic snapshot.
 
 **First milestone.** The retry returns the original message ID. Both participants see exactly one copy. Two intentional sends with identical text have distinct IDs.
 
 ### 1.2 Synchronize devices
 
-- [ ] Page history and resume authorized events from a cursor. Use WebSockets for live changes and HTTP for catch-up. Recover safely from a stale cursor.
-- [ ] Put a redb cache and durable outbox in the shared Rust client. Scope them by server and account. Save events and their cursor together. Show pending, failed and retry states.
-- [ ] Keep read positions monotonic across devices. Reconcile deleted messages and lost room access on reconnect.
+- [x] Page history and resume authorized events from a cursor. Use WebSockets for live changes and HTTP for catch-up. Recover safely from a stale cursor.
+- [x] Put a redb cache and durable outbox in the shared Rust client. Scope them by server and account. Save events and their cursor together. Show pending, failed and retry states.
+- [x] Keep read positions monotonic across devices. Reconcile deleted messages and lost room access on reconnect.
 
 ### 1.3 Manage access
 
-- [ ] Add an administration CLI for users, short-lived single-use pairing codes, device lists and revocation. Disconnect revoked devices.
-- [ ] Add room ownership, invitations, roles and explicit history visibility. Distinguish a private room with no remaining members from a room open to the household.
-- [ ] Check access on history, live delivery, replies and queued writes. Test membership changes during disconnection.
+- [x] Add an administration CLI for users, short-lived single-use pairing codes, device lists and revocation. Disconnect revoked devices.
+- [x] Add room ownership, invitations, roles and explicit history visibility. Distinguish a private room with no remaining members from a room open to the household.
+- [x] Check access on history, live delivery, replies and queued writes. Test membership changes during disconnection.
 
 **Acceptance test.** Alice uses two devices and Bob uses one. Disconnect one of Alice's devices, queue a reply, restart both client and server, then reconnect. All three converge without missing or duplicate messages. Reading on either of Alice's devices updates the other. A revoked device receives no further events.
+
+**Verification.** The [three-client integration test](crates/server/tests/recovery.rs) uses a real loopback server and separate redb caches. It covers interrupted delivery, restart, read convergence, deletion, membership loss, pairing, live socket closure and persistent revocation. The [Unix socket test](tests/smoke.py) discards an acknowledgement and retries after restart. The [migration test](crates/server/src/storage.rs) uses a [saved v1 snapshot](tests/fixtures/v1.json). Desktop offline delivery was exercised interactively. The arm64 APK builds, but physical phone testing remains in Phase 3.
 
 ## 2. Linux desktop
 

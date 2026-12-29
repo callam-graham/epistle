@@ -9,7 +9,7 @@ fn main() -> iced::Result {
         .title("Epistle")
         .theme(|_: &App| Theme::TokyoNight)
         .subscription(|_| {
-            iced::time::every(std::time::Duration::from_secs(3)).map(|_| Event::Refresh)
+            iced::time::every(std::time::Duration::from_millis(500)).map(|_| Event::Refresh)
         })
         .run()
 }
@@ -38,9 +38,16 @@ impl App {
             std::env::var("EPISTLE_TOKEN_FILE").expect("set EPISTLE_TOKEN_FILE"),
         )
         .expect("read device token");
-        let session = Session::new(
+        let root = std::env::var_os("EPISTLE_CACHE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+                    .join(".local/share/epistle")
+            });
+        let session = Session::open(
             std::env::var("EPISTLE_SERVER").unwrap_or("http://127.0.0.1:8484".into()),
             token,
+            &root,
         )
         .unwrap();
         let mut app = Self {
@@ -57,6 +64,7 @@ impl App {
     }
     fn update(&mut self, event: Event) -> Task<Event> {
         match event {
+            Event::Refresh if !self.session.needs_sync() => (),
             Event::Refresh => return self.update(Event::Run(Command::Sync)),
             Event::Select(id) => {
                 self.selected = id;
@@ -95,7 +103,7 @@ impl App {
                         self.error.clear();
                         match cmd {
                             Command::Create { .. } => {
-                                self.selected = inbox.chats.last().unwrap().id;
+                                self.selected = inbox.chats.last().map_or(1, |c| c.id);
                                 self.archive = false;
                                 self.draft.clear()
                             }
@@ -113,7 +121,13 @@ impl App {
                         }
                         self.inbox = inbox
                     }
-                    Err(e) => self.error = e,
+                    Err(e) => {
+                        if e == "Device unauthorized" {
+                            self.inbox = Inbox::default();
+                            self.draft.clear()
+                        }
+                        self.error = e
+                    }
                 }
             }
         }
@@ -172,6 +186,18 @@ impl App {
         ]
         .spacing(18);
         let mut panel = column![].spacing(16);
+        if self.inbox.offline {
+            panel = panel.push(text("Offline · showing saved messages").color(muted))
+        }
+        if self.inbox.pending + self.inbox.failed > 0 {
+            panel = panel.push(
+                button(text(format!(
+                    "{} pending · {} failed · Retry",
+                    self.inbox.pending, self.inbox.failed
+                )))
+                .on_press_maybe((!self.busy).then_some(Event::Run(Command::Retry))),
+            );
+        }
         if let Some(c) = self.inbox.chats.iter().find(|c| c.id == self.selected) {
             let mut header = row![text(&c.title).size(24), space::horizontal()].spacing(8);
             if c.kind == Kind::Quick {
@@ -211,7 +237,15 @@ impl App {
             }
             for m in &c.messages {
                 feed = feed.push(
-                    column![text(&m.author).size(14).color(accent), text(&m.body)].spacing(4),
+                    column![
+                        text(&m.author).size(14).color(accent),
+                        text(if m.body.is_empty() {
+                            "Message deleted"
+                        } else {
+                            m.body.as_str()
+                        })
+                    ]
+                    .spacing(4),
                 );
             }
             panel = panel.push(scrollable(feed).height(Fill).width(Fill).anchor_bottom());

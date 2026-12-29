@@ -1,107 +1,193 @@
+mod storage;
 use axum::{
     Json, Router,
     extract::{State, WebSocketUpgrade, ws::Message},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode as Code},
     response::Response,
     routing::{get, post},
 };
-use epistle_protocol::{Command, Inbox, Kind};
-use epistle_server::Store;
-use std::{collections::HashMap, sync::Arc, time::SystemTime};
+use epistle_protocol::{Command, Delta, Inbox, Resume};
+use epistle_server::devices::{Registry, digest};
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use surrealdb::{
     Surreal,
     engine::local::{Db, SurrealKv},
 };
 use tokio::sync::{Mutex, watch};
-
 struct Server {
-    devices: HashMap<String, String>,
+    root: PathBuf,
     db: Surreal<Db>,
-    data: Mutex<Store>,
+    data: Mutex<storage::State>,
     changes: watch::Sender<()>,
 }
 type Shared = Arc<Server>;
 impl Server {
-    fn user(&self, headers: &HeaderMap) -> Result<String, StatusCode> {
-        headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .and_then(|t| self.devices.get(t))
-            .cloned()
-            .ok_or(StatusCode::UNAUTHORIZED)
+    fn identity(&self, h: &HeaderMap) -> Result<(String, String), Code> {
+        let id = digest(
+            h.get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .ok_or(Code::UNAUTHORIZED)?,
+        );
+        let user = Registry::load(&self.root)
+            .map_err(|_| Code::SERVICE_UNAVAILABLE)?
+            .devices
+            .remove(&id)
+            .ok_or(Code::UNAUTHORIZED)?;
+        Ok((id, user))
     }
+}
+async fn pair(State(s): State<Shared>, Json(v): Json<Value>) -> Result<Json<Value>, Code> {
+    let code = v["code"].as_str().ok_or(Code::BAD_REQUEST)?;
+    Registry::update(&s.root, |r| r.redeem(code))
+        .map(|token| Json(json!({"token":token})))
+        .map_err(|_| Code::UNAUTHORIZED)
+}
+async fn sync(
+    State(s): State<Shared>,
+    h: HeaderMap,
+    Json(r): Json<Resume>,
+) -> Result<Json<Delta>, Code> {
+    let data = s.data.lock().await;
+    let (_, user) = s.identity(&h)?;
+    Ok(Json(data.store.delta(&user, r, &data.events)))
+}
+async fn write(
+    s: Shared,
+    h: HeaderMap,
+    cmd: Command,
+    request: Option<String>,
+) -> Result<(u64, String), Code> {
+    // Run through publication even when the caller drops its HTTP connection.
+    tokio::spawn(async move {
+        let mut data = s.data.lock().await;
+        let (device, user) = s.identity(&h)?;
+        let registry = Registry::load(&s.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+        match &cmd {
+            Command::Invite { user, .. } if !registry.users.contains(user) => {
+                return Err(Code::BAD_REQUEST);
+            }
+            Command::Create { members, .. }
+                if members.iter().any(|u| !registry.users.contains(u)) =>
+            {
+                return Err(Code::BAD_REQUEST);
+            }
+            _ => (),
+        }
+        let key = request.map(|id| format!("{device}:{id}"));
+        let id = data.commit(&s.db, &user, cmd, key).await?;
+        s.changes.send_replace(());
+        Ok((id, user))
+    })
+    .await
+    .map_err(|_| Code::INTERNAL_SERVER_ERROR)?
+}
+async fn v2(
+    State(s): State<Shared>,
+    h: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, Code> {
+    let cmd: Command = serde_json::from_value(v.clone()).map_err(|_| Code::BAD_REQUEST)?;
+    if matches!(cmd, Command::Sync | Command::Retry) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let request = if matches!(cmd, Command::Send { .. }) {
+        Some(
+            v["request_id"]
+                .as_str()
+                .filter(|x| !x.is_empty() && x.len() <= 128)
+                .ok_or(Code::BAD_REQUEST)?
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    let (id, _) = write(s, h, cmd, request).await?;
+    Ok(Json(json!({"id":id})))
 }
 async fn chat(
     State(s): State<Shared>,
-    headers: HeaderMap,
+    h: HeaderMap,
     Json(cmd): Json<Command>,
-) -> Result<Json<Inbox>, StatusCode> {
-    let user = s.user(&headers)?;
-    let mut store = s.data.lock().await;
+) -> Result<Json<Inbox>, Code> {
     if !matches!(cmd, Command::Sync) {
-        let mut next = store.clone();
-        next.apply(
-            &user,
-            cmd,
-            SystemTime::UNIX_EPOCH
-                .elapsed()
-                .unwrap_or_default()
-                .as_secs(),
-        )
-        .map_err(|_| StatusCode::BAD_REQUEST)?;
-        let payload =
-            serde_json::to_string(&next).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        s.db.query("UPSERT state:main SET payload = $payload")
-            .bind(("payload", payload))
-            .await
-            .and_then(|r| r.check())
-            .map_err(|e| {
-                eprintln!("storage failure: {e}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
-        *store = next;
-        s.changes.send_replace(());
+        write(s.clone(), h.clone(), cmd, None).await?;
     }
-    Ok(Json(store.inbox(&user)))
+    let data = s.data.lock().await;
+    let (_, user) = s.identity(&h)?;
+    Ok(Json(data.store.inbox(&user)))
 }
-
 async fn live(
     State(s): State<Shared>,
-    headers: HeaderMap,
+    h: HeaderMap,
+    uri: axum::http::Uri,
     ws: WebSocketUpgrade,
-) -> Result<Response, StatusCode> {
-    let user = s.user(&headers)?;
-    Ok(ws.on_upgrade(move |mut socket| async move {
-        let mut updates = s.changes.subscribe();
-        let mut last = String::new();
-        loop {
-            let data = serde_json::to_string(&s.data.lock().await.inbox(&user)).unwrap();
-            if data != last {
-                if socket
-                    .send(Message::Text(data.clone().into()))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-                last = data;
-            }
-            tokio::select! {
-            _=updates.changed()=>(),
-            msg=socket.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)))){break}
-            }
-        }
-    }))
+) -> Result<Response, Code> {
+    let (_, user) = s.identity(&h)?;
+    let v2 = uri.path() == "/v2/live";
+    Ok(ws.on_upgrade(move |socket| stream(socket, s, h, user, v2)))
 }
 
+async fn stream(
+    mut socket: axum::extract::ws::WebSocket,
+    s: Shared,
+    h: HeaderMap,
+    user: String,
+    v2: bool,
+) {
+    let mut changes = s.changes.subscribe();
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+    let mut visible = Vec::new();
+    let mut cursor = 0;
+    loop {
+        let value = {
+            let data = s.data.lock().await;
+            if s.identity(&h).is_err() {
+                break;
+            }
+            let current = data
+                .store
+                .chats
+                .iter()
+                .filter(|c| c.visible(&user) || c.access.invitations.contains_key(&user))
+                .map(|c| c.id)
+                .collect::<Vec<_>>();
+            let changed = cursor == 0
+                || current != visible
+                || data.events[cursor..].iter().any(|id| current.contains(id));
+            cursor = data.events.len();
+            visible = current;
+            changed.then(|| {
+                if v2 {
+                    "sync".to_string()
+                } else {
+                    serde_json::to_string(&data.store.inbox(&user)).unwrap()
+                }
+            })
+        };
+        if let Some(value) = value {
+            if socket.send(Message::Text(value.into())).await.is_err() {
+                return;
+            }
+        }
+        loop {
+            tokio::select! {
+                _=changes.changed()=>break,
+                _=timer.tick()=>if s.identity(&h).is_err(){break},
+                msg=socket.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)))){return},
+            }
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
 async fn shutdown() {
     let mut term =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
     tokio::select! {_=term.recv()=>(),_=tokio::signal::ctrl_c()=>()}
 }
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<_> = std::env::args().collect();
     let arg = |name: &str| {
         args.windows(2)
@@ -109,50 +195,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|a| a[1].as_str())
             .ok_or("usage: epistle-server --data DIR --devices FILE --listen unix:PATH|IP:PORT")
     };
-    let devices: HashMap<String, String> =
-        serde_json::from_slice(&std::fs::read(arg("--devices")?)?)?;
-    if devices.is_empty()
-        || devices
-            .iter()
-            .any(|(token, user)| token.len() < 32 || user.trim().is_empty())
-    {
-        return Err("expected device tokens of at least 32 characters mapped to usernames".into());
+
+    let root = PathBuf::from(arg("--data")?);
+    if !root.join("devices.json.v2").exists() {
+        let devices: HashMap<String, String> =
+            serde_json::from_slice(&std::fs::read(arg("--devices")?)?)?;
+        Registry::update(&root, |r| {
+            for (token, user) in devices {
+                if token.len() < 32 || user.trim().is_empty() {
+                    return Err(std::io::Error::other("invalid device"));
+                }
+                r.users.insert(user.clone());
+                r.devices.insert(digest(&token), user);
+            }
+            Ok(())
+        })?;
     }
-    let db =
-        Surreal::new::<SurrealKv>(std::path::Path::new(arg("--data")?).join("database")).await?;
+    let db = Surreal::new::<SurrealKv>(root.join("database")).await?;
     db.use_ns("epistle").use_db("chat").await?;
-    db.query("DEFINE TABLE IF NOT EXISTS state SCHEMALESS")
-        .await?
-        .check()?;
-    let rows: Vec<String> = db
-        .query("SELECT VALUE payload FROM state")
-        .await?
-        .check()?
-        .take(0)?;
-    let store = if let Some(raw) = rows.first() {
-        serde_json::from_str(raw)?
-    } else {
-        let mut s = Store::default();
-        s.apply(
-            "",
-            Command::Create {
-                kind: Kind::Room,
-                title: "General".into(),
-                members: vec![],
-            },
-            0,
-        )?;
-        s
-    };
+    let data = Mutex::new(storage::State::open(&db).await?);
     let state = Arc::new(Server {
-        devices,
+        root,
         db,
-        data: Mutex::new(store),
+        data,
         changes: watch::channel(()).0,
     });
     let app = Router::new()
         .route("/v1/chat", post(chat))
         .route("/v1/live", get(live))
+        .route("/v2/live", get(live))
+        .route("/v2/chat", post(v2))
+        .route("/v2/sync", post(sync))
+        .route("/v2/pair", post(pair))
         .with_state(state);
     let addr = arg("--listen")?;
     if let Some(path) = addr.strip_prefix("unix:") {
