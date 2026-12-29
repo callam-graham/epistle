@@ -38,6 +38,11 @@ impl Chat {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Inbox {
+    /// Local acknowledgement, never persisted or replayed on a later sync.
+    #[serde(skip)]
+    pub created: Option<u64>,
+    #[serde(default)]
+    pub invitations: BTreeMap<u64, String>,
     pub user: String,
     pub chats: Vec<Chat>,
     #[serde(default)]
@@ -109,6 +114,8 @@ pub struct Access {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Delta {
+    #[serde(default)]
+    pub invitations: BTreeMap<u64, String>,
     pub deleted: Vec<u64>,
     pub user: String,
     pub cursor: u64,

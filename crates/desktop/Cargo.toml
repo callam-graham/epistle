@@ -9,3 +9,6 @@ epistle-protocol.workspace = true
 iced = {version="0.14",default-features=false, features=["tiny-skia","tokio","wayland","x11","fira-sans"]}
 epistle-client.workspace = true
 tokio = {version="1",features=["rt"]}
+serde.workspace = true
+notify-rust = {version="4",default-features=false,features=["z"]}
+chrono = {version="0.4",default-features=false,features=["clock"]}

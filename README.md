@@ -36,6 +36,29 @@ Set EPISTLE_SERVER to change the base URL. Multiple tokens can map to one userna
 
 For ruix, run unprivileged in a native container with a private state directory and a separate file for credentials. Use `--listen unix:/run/epistle/http.sock` with a writable runtime directory behind ruix-proxy. Expose only the proxy to WireGuard peers. Keep plain TCP on loopback. Packaging and the Steel service belong in the ruix channel.
 
+## Linux desktop
+
+For a normal installation, start the server, run `target/debug/epistlectl data pair alice` on the server and open `target/debug/epistle-desktop` on Linux. Enter the server URL and the single-use code within five minutes. Use HTTPS through ruix-proxy for remote access. The desktop remembers the URL and device credential in a plaintext, owner-only `device.json` under the cache directory. Use separate cache directories for separate profiles. The environment-based credentials above override the saved device for testing.
+
+Choose **+ New** to start a direct conversation, group or room. Use exact account names and separate group members with commas. Rooms start private. Use **Invite** to give someone the choice to join. Only enable earlier history if they should see messages from before they joined. Incoming invitations appear above conversations in the inbox.
+
+The inbox shows unread counts, draft previews and muted conversations. Narrow windows show one pane at a time. **Inbox** returns to the list without discarding a draft. Clicking a quoted reply shows the original and the messages that followed it. **Back to latest** returns to the live conversation. Read receipts advance when online at the latest messages in a focused conversation. Desktop notifications use the session notification service and show conversation titles. Mute applies to this device and leaves unread counts intact.
+
+**Quick chat** opens an independent Wheatley session. Wheatley is still disconnected. **Archive** in the conversation closes it. Use **Archive** in the inbox to search saved sessions by title or message content, restore one or confirm permanent deletion.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl N | Start a conversation |
+| Ctrl K | Open a fresh quick chat |
+| Ctrl F | Search the current inbox or archive |
+| Alt ↑ / ↓ | Cycle through the filtered list |
+| Ctrl I | Invite someone to a private room you manage |
+| Ctrl R | Quote the latest message, then cycle through older ones |
+| Ctrl M | Toggle mute |
+| Enter | Submit the focused field or send a message |
+| Esc | Leave the original message, cancel a reply or go back |
+| Tab / Shift Tab | Move between fields |
+
 ## Android (arm64)
 
 Install JDK 21, Android SDK 36, an NDK (tested with 26.3.11579264), cargo-ndk and the aarch64-linux-android Rust target. Set ANDROID_HOME. Regenerate bindings after Rust changes.
@@ -60,7 +83,7 @@ target/debug/epistlectl data devices
 target/debug/epistlectl data revoke DEVICE_ID
 ```
 
-Pairing prints a single-use code valid for five minutes. Redeem it over a trusted connection with `POST /v2/pair` and JSON `{"code":"…"}`. The returned `token` is the device credential. Pairing screens are planned for the UI phases. Device IDs in the list are fingerprints. Revocation takes effect on the next request and live sockets check once per second. A disconnected device can still read its local cache until it reconnects. Revocation is not a remote wipe.
+Pairing prints a single-use code valid for five minutes. Redeem it over a trusted connection with `POST /v2/pair` and JSON `{"code":"…"}`. The returned `token` is the device credential. The Linux pairing screen performs this exchange. Android still accepts a device token. Device IDs in the list are fingerprints. Revocation takes effect on the next request and live sockets check once per second. A disconnected device can still read its local cache until it reconnects. Revocation is not a remote wipe.
 
 **Upgrading from v1.** Stop the old server and back up the entire data directory and token map. Start the new server once with the original `--devices` file before running the CLI. It imports the map into `devices.json.v2` as token hashes. Subsequent starts ignore the bootstrap file so revoked credentials stay revoked. Protect or retire the original plaintext map separately. The database automatically migrates the snapshot to per-conversation records and a journal in one transaction. Restore the backup to roll back. Legacy rooms with multiple members retain their members but have no owner because v1 never recorded the creator.
 
@@ -87,7 +110,7 @@ Send one command per `POST /v2/chat`. For sends, generate a new request ID per i
 {"op":"delete_quick","chat":7}
 ```
 
-An empty member list at room creation makes the room public to the household. Otherwise the creator owns a private room and initial members see all history. Owners manage moderators. Owners and moderators can invite or remove ordinary members. The invitee accepts under their own credentials. History before acceptance is hidden unless explicitly granted. Quick chats are owner-only. Room management, replies and read positions are currently API operations.
+An empty member list at room creation makes the room public to the household. Otherwise the creator owns a private room and initial members see all history. Owners manage moderators. Owners and moderators can invite or remove ordinary members. The invitee accepts under their own credentials. History before acceptance is hidden unless explicitly granted. Quick chats are owner-only. The desktop exposes invitations, replies and read receipts. Moderator changes and member removal still use the API.
 
 ### Catch-up and offline use
 

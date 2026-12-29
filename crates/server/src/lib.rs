@@ -31,6 +31,7 @@ impl Store {
         };
         for c in &self.chats {
             if c.access.invitations.contains_key(user) {
+                d.invitations.insert(c.id, c.title.clone());
                 d.invited.push(c.id)
             }
             if !c.visible(user) {

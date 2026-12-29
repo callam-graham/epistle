@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Phase 1 complete.** Next up is [the Linux desktop](#2-linux-desktop). The [Android notification experiment](#31-test-background-delivery-early) can proceed alongside it.
+**Phases 1 and 2 complete.** Next up is the [Android notification experiment](#31-test-background-delivery-early) on a physical phone.
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -53,12 +53,14 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 ## 2. Linux desktop
 
-- [ ] Replace environment-only setup with a connection and pairing screen. Keep command-line configuration for testing.
-- [ ] Build an inbox for DMs, groups, rooms and Wheatley. Add creation, invitations, unread counts, drafts per conversation and a compact layout for narrow niri tiles.
-- [ ] Add quoted replies, jump to original, read receipts, keyboard navigation, desktop notifications and per-room mute settings.
-- [ ] Keep Quick chat one action away. Make archived sessions searchable and confirm permanent deletion. Preserve drafts when switching conversations.
+- [x] Replace environment-only setup with a connection and pairing screen. Keep command-line configuration for testing.
+- [x] Build an inbox for DMs, groups, rooms and Wheatley. Add creation, invitations, unread counts, drafts per conversation and a compact layout for narrow niri tiles.
+- [x] Add quoted replies, jump to original, read receipts, keyboard navigation, desktop notifications and per-room mute settings.
+- [x] Keep Quick chat one action away. Make archived sessions searchable and confirm permanent deletion. Preserve drafts when switching conversations.
 
 **Acceptance test.** On Wayland, pair a fresh account, create a room, invite a second user, reply by keyboard, mute the room and reopen the client offline. Check the saved draft, history and unread state at narrow and full widths.
+
+**Verification.** Exercised native Wayland under niri with a disposable server, a paired desktop and a second account using the API. Created a private room, invited the second account, replied with Ctrl R and muted with Ctrl M. Reopened offline at 390 and 1080 logical pixels and verified the draft, quoted history, read receipt, mute setting and unread count. Also verified desktop notification delivery through Dunst. See [desktop tests](crates/desktop/src/tests.rs) and the [desktop guide](README.md#linux-desktop).
 
 ## 3. Android and Android Auto
 

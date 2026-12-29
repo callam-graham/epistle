@@ -38,7 +38,9 @@ impl Cache {
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Self::default()),
             other => other?,
         };
-        let raw = table.get("state")?.ok_or("missing account")?;
+        let Some(raw) = table.get("state")? else {
+            return Ok(Self::default());
+        };
         Ok(serde_json::from_slice(raw.value())?)
     }
     fn resume(&self) -> Resume {
@@ -53,6 +55,7 @@ impl Cache {
         }
     }
     fn merge(&mut self, d: Delta) {
+        self.inbox.invitations = d.invitations;
         self.inbox.user = d.user;
         self.inbox.chats.retain(|c| d.visible.contains(&c.id));
         // Never replay rejected writes after a later re-invitation.
@@ -102,6 +105,47 @@ pub struct Session {
     dirty: Arc<AtomicBool>,
 }
 impl Session {
+    pub fn pair(server: &str, code: &str) -> Result<String, String> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
+        let response = client
+            .post(format!("{}/v2/pair", server.trim_end_matches('/')))
+            .json(&serde_json::json!({"code":code.trim()}))
+            .send()
+            .map_err(|_| "Could not reach the server. Check the address and connection.")?;
+        if !response.status().is_success() {
+            return Err("Pairing failed. Check the address and use a fresh code.".into());
+        }
+        response
+            .json::<Value>()
+            .ok()
+            .and_then(|v| v["token"].as_str().map(str::to_owned))
+            .filter(|t| !t.is_empty())
+            .ok_or("Missing device token".into())
+    }
+
+    pub fn preferences<T: serde::de::DeserializeOwned + Default>(&self) -> Result<T, Error> {
+        let tx = self.db.begin_read()?;
+        let table = match tx.open_table(TABLE) {
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(T::default()),
+            other => other?,
+        };
+        match table.get("desktop")? {
+            Some(raw) => Ok(serde_json::from_slice(raw.value())?),
+            None => Ok(T::default()),
+        }
+    }
+    pub fn save_preferences(&self, value: &impl Serialize) -> Result<(), Error> {
+        let tx = self.db.begin_write()?;
+        tx.open_table(TABLE)?
+            .insert("desktop", serde_json::to_vec(value)?.as_slice())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn open(server: String, token: String, root: &Path) -> Result<Self, Error> {
         let url = server.trim_end_matches('/').to_string();
         let token = token.trim().to_string();
@@ -213,7 +257,10 @@ impl Session {
         }
         let result = (|| -> Result<(), Error> {
             if !queued && !matches!(cmd, Command::Sync) {
-                self.post("chat", cmd)?;
+                let response = self.post("chat", cmd)?;
+                if matches!(cmd, Command::Create { .. }) {
+                    c.inbox.created = response.json::<Value>()?["id"].as_u64();
+                }
             }
             while let Some(item) = c.queue.first() {
                 match self.post("chat", item) {

@@ -58,14 +58,7 @@ impl Lab {
                 .send()
                 .unwrap()
         };
-        let token = redeem()
-            .error_for_status()
-            .unwrap()
-            .json::<serde_json::Value>()
-            .unwrap()["token"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let token = Session::pair(&format!("http://{}", self.addr), &code).unwrap();
         assert_eq!(redeem().status(), 401);
         token
     }
@@ -145,13 +138,14 @@ fn recovery() {
             .body
             .is_empty()
     );
-    desktop
+    let created = desktop
         .request(&Create {
             kind: Kind::Room,
             title: "Private".into(),
             members: vec!["Alice".into()],
         })
         .unwrap();
+    assert_eq!(created.created, Some(4));
     desktop.request(&send(4, None)).unwrap();
     desktop
         .request(&Invite {
@@ -160,6 +154,7 @@ fn recovery() {
             history: false,
         })
         .unwrap();
+    assert_eq!(bob.request(&Sync).unwrap().invitations[&4], "Private");
     assert!(
         bob.request(&Accept { chat: 4 }).unwrap().chats[1]
             .messages
