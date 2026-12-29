@@ -1,0 +1,21 @@
+[package]
+name = "epistle-android"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde_json.workspace = true
+epistle-protocol.workspace = true
+epistle-client.workspace = true
+uniffi = "0.31"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]

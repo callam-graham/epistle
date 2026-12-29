@@ -1,0 +1,12 @@
+[package]
+name = "epistle-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde_json.workspace = true
+epistle-protocol.workspace = true
+surrealdb = { version="=4.1.5", default-features=false, features=["kv-surrealkv"] }
+axum = { version="0.8", features=["ws"] }
+tokio = { version="1", features=["full"] }
+serde.workspace = true
