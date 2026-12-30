@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Phase 3 software implemented.** Physical phone, real distributor, battery and car checks are pending. See the [Android test guide](android/README.md).
+**Phase 3 software implemented.** The physical phone passed the USB trial. WireGuard, real background push, battery and car checks are pending. See the [Android test guide](android/README.md).
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 **Acceptance test.** Alice uses two devices and Bob uses one. Disconnect one of Alice's devices, queue a reply, restart both client and server, then reconnect. All three converge without missing or duplicate messages. Reading on either of Alice's devices updates the other. A revoked device receives no further events.
 
-**Verification.** The [three-client integration test](crates/server/tests/recovery.rs) uses a real loopback server and separate redb caches. It covers interrupted delivery, restart, read convergence, deletion, membership loss, pairing, live socket closure and persistent revocation. The [Unix socket test](tests/smoke.py) discards an acknowledgement and retries after restart. The [migration test](crates/server/src/storage.rs) uses a [saved v1 snapshot](tests/fixtures/v1.json). Desktop offline delivery was exercised interactively. The arm64 APK builds, but physical phone testing remains in Phase 3.
+**Verification.** The [three-client integration test](crates/server/tests/recovery.rs) uses a real loopback server and separate redb caches. It covers interrupted delivery, restart, read convergence, deletion, membership loss, pairing, live socket closure and persistent revocation. The [Unix socket test](tests/smoke.py) discards an acknowledgement and retries after restart. The [migration test](crates/server/src/storage.rs) uses a [saved v1 snapshot](tests/fixtures/v1.json). Desktop offline delivery was exercised interactively. Phase 3 includes an arm64 phone trial.
 
 ## 2. Linux desktop
 
@@ -74,7 +74,8 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 - [x] Keep networking, persistence, retries and conversation state in Rust. Expose typed operations through UniFFI. Use Kotlin for Compose, lifecycle, platform credential storage and notifications.
 - [x] Add pairing, inbox and room management, swipe-to-reply, read receipts, notification channels and lock-screen privacy. Preserve drafts through rotation and process recreation.
-- [ ] Verify foreground and background behavior on a physical arm64 device.
+- [x] Verify foreground messaging and catch-up on resume on a physical arm64 device without a distributor.
+- [ ] Verify background wakeups and notification actions on a physical arm64 device with a distributor.
 - [x] Document a signed APK install and upgrade path.
 
 ### 3.3 Add optional car messaging

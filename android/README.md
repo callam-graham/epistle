@@ -45,6 +45,17 @@ A new human message triggers a best-effort POST containing only the constant `sy
 
 A Google-free Android 15 x86_64 emulator passed pairing, private room creation, swipe-to-reply, draft restoration after process death, and an in-place signed debug upgrade. A disposable test distributor bridged a local HTTP endpoint to UnifiedPush broadcasts. A background message reached the stopped process, a repeated wakeup retained the same notification, and mark-as-read updated the server. With the server offline, an inline reply and read receipt queued and replayed once after restart. This fixture did not exercise a real distributor over WireGuard.
 
+### Physical USB trial
+
+A Samsung Galaxy S20 FE 5G (SM-G781W, Android 13, arm64) ran the 0.2 debug build from `79243bb` against a disposable server over ADB reverse. Google Play Services was present. No UnifiedPush distributor was installed.
+
+- Pairing, private room creation, invitations and delivery passed with two synthetic accounts. Swipe-to-reply preserved the parent message ID. Read receipts worked in both directions.
+- A draft survived rotation and a cold start. With the server stopped, a queued message survived another cold start and arrived exactly once after server recovery.
+- A message sent while the app was in the background appeared on resume. Manual refresh kept the unread count at one. Android posted a private notification with two actions. Invoking those actions on the phone remains untested.
+- A private Quick Chat could be archived and restored. The second account could not see it in sync. Wheatley was disconnected. Revoking the phone returned it to pairing.
+
+This run verified catch-up on resume. Idle wakeups, WireGuard recovery, battery use and Android Auto still need separate trials.
+
 ### Physical phone checklist
 
 Use two disposable accounts and record device model, OS, distributor, VPN configuration and build. Use synthetic messages only.
