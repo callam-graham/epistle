@@ -1,4 +1,5 @@
 mod assistant;
+mod media;
 mod push;
 mod storage;
 use axum::{
@@ -18,6 +19,7 @@ use surrealdb::{
 };
 use tokio::sync::{Mutex, watch};
 struct Server {
+    uploads: Mutex<()>,
     simulated: bool,
     push: Option<push::Push>,
     root: PathBuf,
@@ -256,10 +258,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .into(),
         );
     }
+    std::fs::create_dir_all(root.join("media"))?;
     let db = Surreal::new::<SurrealKv>(root.join("database")).await?;
     db.use_ns("epistle").use_db("chat").await?;
     let data = Mutex::new(storage::State::open(&db).await?);
     let state = Arc::new(Server {
+        uploads: Default::default(),
         simulated: args.iter().any(|v| v == "--fake-wheatley"),
         push: arg("--push-base").ok().map(push::Push::new).transpose()?,
         root,
@@ -273,9 +277,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             assistant::expire(&worker, now()).await;
+            media::clean(&worker).await;
         }
     });
     let app = Router::new()
+        .route(
+            "/v2/upload/{chat}/{id}/{offset}/{total}",
+            post(media::upload),
+        )
+        .route("/v2/media/{chat}/{message}/{variant}", get(media::download))
         .route("/v1/chat", post(chat))
         .route("/v1/live", get(live))
         .route("/v2/live", get(live))

@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Phase 4 simulation implemented.** Live Wheatley access awaits a chat-only service identity. The physical phone passed the USB trial. WireGuard, real background push, battery and car checks are pending. See the [Android test guide](android/README.md).
+**Phase 5 messaging implemented. Accessibility verification remains open.** Live Wheatley access awaits a chat-only service identity. The physical phone passed the USB trial. WireGuard, real background push, battery and car checks are pending. See the [Android test guide](android/README.md).
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -101,10 +101,12 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 ## 5. Rich messaging
 
-- [ ] Store originals and thumbnails under the server data directory. Authorize every upload and download by conversation. Limit file size, decoded dimensions and GIF frames. Clean up abandoned uploads.
-- [ ] Add Linux paste and drag-and-drop, Android photo picker and share intents, transfer progress, retry, local cache limits and controls for animated GIF playback.
-- [ ] Add emoji reactions, edits, deletions and local search. Keep quoted replies coherent after edits or deletion. Remove inaccessible results from the search index.
+- [x] Store originals and thumbnails under the server data directory. Authorize every upload and download by conversation. Limit file size, decoded dimensions and GIF frames. Clean up abandoned uploads.
+- [x] Add Linux paste and drag-and-drop, Android photo picker and share intents, transfer progress, retry, local cache limits and controls for animated GIF playback.
+- [x] Add emoji reactions, edits, deletions and local search. Keep quoted replies coherent after edits or deletion. Search only currently accessible cached conversations.
 - [ ] Check keyboard access, screen-reader labels, contrast, text scaling and reduced motion on both clients.
+
+**Verification.** The [integration test](crates/server/tests/recovery.rs) interrupts an upload, restarts the server, retries the last chunk, reopens cached images offline and checks access after removal. [Decoder tests](crates/server/src/media.rs) exercise malformed input and limits. Linux and an Android 15 emulator exchanged a PNG and animated GIF in both directions. Android picker and share intents, 130% Android text, accessibility image labels, manual playback, desktop F2 and selected color contrasts were checked. The Linux paste test used a clipboard fixture. Real clipboard and drag-and-drop input, physical phone media testing and full screen-reader navigation remain unverified.
 
 **Acceptance test.** Send a photo and animated GIF in both directions, interrupt a transfer, resume it and reopen offline. Confirm a removed member cannot fetch the original or thumbnail. Oversized and malformed media must fail without crashing either client.
 

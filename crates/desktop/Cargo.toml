@@ -6,7 +6,9 @@ edition = "2024"
 [dependencies]
 serde_json.workspace = true
 epistle-protocol.workspace = true
-iced = {version="0.14",default-features=false, features=["tiny-skia","tokio","wayland","x11","fira-sans"]}
+image.workspace = true
+uuid = { version = "1", features = ["v4"] }
+iced = {version="0.14",default-features=false, features=["image-without-codecs","tiny-skia","tokio","wayland","x11","fira-sans"]}
 epistle-client.workspace = true
 tokio = {version="1",features=["rt"]}
 serde.workspace = true

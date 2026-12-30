@@ -43,6 +43,7 @@ pub fn schedule(server: Shared, chat: u64, intro: bool, data: &storage::State) {
             author: ACCOUNT.into(),
             body,
             reply_to: req.trigger,
+            rich: Default::default(),
             sent_at: now(),
         });
         if data
@@ -119,6 +120,7 @@ mod tests {
         }
         let deadline = data.store.chats.last().unwrap().access.expires.unwrap();
         let server = Arc::new(Server {
+            uploads: Default::default(),
             simulated: false,
             push: None,
             root: root.clone(),

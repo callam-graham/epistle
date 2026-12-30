@@ -1,3 +1,4 @@
+mod media;
 mod profile;
 #[cfg(test)]
 mod tests;
@@ -17,10 +18,19 @@ fn main() -> iced::Result {
         .title("Epistle")
         .theme(|_: &App| view::theme())
         .window_size((1024., 720.))
-        .subscription(|_| {
+        .subscription(|app: &App| {
             Subscription::batch([
+                if app.picture.as_ref().is_some_and(|p| p.playing) {
+                    iced::time::every(Duration::from_millis(20))
+                        .map(|_| Event::Media(media::Action::Frame))
+                } else {
+                    Subscription::none()
+                },
                 iced::time::every(Duration::from_millis(450)).map(|_| Event::Tick),
                 iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                        Some(Event::Media(media::Action::Choose(Some(path))))
+                    }
                     iced::Event::Window(iced::window::Event::Focused) => Some(Event::Focus(true)),
                     iced::Event::Window(iced::window::Event::Unfocused) => {
                         Some(Event::Focus(false))
@@ -45,6 +55,11 @@ enum Page {
 }
 #[derive(Default)]
 struct App {
+    picture: Option<media::Picture>,
+    transfer: Option<media::Transfer>,
+    options: Option<u64>,
+    editing: Option<String>,
+    confirming: bool,
     session: Option<Session>,
     server: String,
     code: String,
@@ -68,6 +83,10 @@ struct App {
 }
 #[derive(Clone)]
 enum Event {
+    Media(media::Action),
+    Options(Option<u64>),
+    Editing(String),
+    Confirm,
     Tick,
     Focus(bool),
     Key(Key, keyboard::Modifiers),
@@ -179,7 +198,11 @@ impl App {
         self.inbox.chats.iter().find(|c| c.id == self.selected)
     }
     fn viewing(&self) -> bool {
-        self.page == Page::Chat && self.focused && self.at_end && self.jump.is_none()
+        self.page == Page::Chat
+            && self.query.trim().is_empty()
+            && self.focused
+            && self.at_end
+            && self.jump.is_none()
     }
     fn save(&mut self) {
         if let Some(s) = &self.session
@@ -214,7 +237,40 @@ impl App {
         if self.session.is_none() {
             return Task::none();
         }
+        if key == keyboard::Key::Named(Named::F2) && self.page == Page::Chat {
+            if let Some((message, body)) = self
+                .current()
+                .filter(|c| !c.archived)
+                .and_then(|c| {
+                    c.messages.iter().rev().find(|m| {
+                        m.author == self.inbox.user && m.rich.media.is_none() && !m.body.is_empty()
+                    })
+                })
+                .map(|m| (m.id, m.body.clone()))
+            {
+                self.options = Some(message);
+                self.editing = Some(body);
+                self.confirming = false;
+                self.jump = Some(message);
+                return operation::focus("edit");
+            }
+            return Task::none();
+        }
+        if key == keyboard::Key::Named(Named::F8)
+            && self.transfer.as_ref().is_some_and(|t| !t.running)
+        {
+            return self.media(media::Action::Send);
+        }
         if key == keyboard::Key::Named(Named::Escape) {
+            if self.options.is_some() {
+                return self.update(Options(None));
+            }
+            if self.transfer.as_ref().is_some_and(|t| !t.running) {
+                return self.media(media::Action::Cancel);
+            }
+            if self.picture.is_some() {
+                return self.media(media::Action::Close);
+            }
             return self.update(if self.page == Page::Chat && self.jump.is_some() {
                 Jump(None)
             } else if self.page == Page::Chat && self.prefs.replies.contains_key(&self.selected) {
@@ -239,7 +295,23 @@ impl App {
         if m.control()
             && let keyboard::Key::Character(k) = key
         {
-            let event = match k.as_str() {
+            let event = match k.to_lowercase().as_str() {
+                "g" if self.page == Page::Chat
+                    && self.picture.as_ref().is_some_and(|p| p.animated()) =>
+                {
+                    Media(media::Action::Play)
+                }
+                "o" if self.page == Page::Chat => {
+                    if let Some(last) = self
+                        .current()
+                        .and_then(|c| c.messages.iter().rev().find(|m| m.rich.media.is_some()))
+                    {
+                        Media(media::Action::Open(last.id, true))
+                    } else {
+                        return Task::none();
+                    }
+                }
+                "v" if self.page == Page::Chat && m.shift() => Media(media::Action::Choose(None)),
                 "n" => New,
                 "k" => quick(),
                 "f" => {
@@ -270,6 +342,20 @@ impl App {
         use Event::*;
         use epistle_protocol::Kind as ChatKind;
         match event {
+            Media(a) => return self.media(a),
+            Options(id) => {
+                self.options = id;
+                self.editing = None;
+                self.confirming = false;
+            }
+            Editing(value) => {
+                let start = self.editing.is_none();
+                self.editing = Some(value);
+                if start {
+                    return operation::focus("edit");
+                }
+            }
+            Confirm => self.confirming = true,
             Key(k, m) => return self.shortcut(k, m),
             Tab(back) => {
                 return if back {
@@ -325,6 +411,8 @@ impl App {
                 }
             }
             Back => {
+                self.picture = None;
+                self.options = None;
                 self.error.clear();
                 self.notice.clear();
                 self.page = match self.page {
@@ -337,6 +425,8 @@ impl App {
                 }
             }
             Select(id) => {
+                self.picture = None;
+                self.options = None;
                 self.notice.clear();
                 self.selected = id;
                 self.page = Page::Chat;
@@ -485,6 +575,10 @@ impl App {
                             self.prefs = Preferences::default();
                             self.save();
                             self.session = None;
+                            self.transfer = None;
+                            self.picture = None;
+                            self.editing = None;
+                            self.options = None;
                             self.inbox = Inbox::default();
 
                             self.page = Page::Inbox;
@@ -524,6 +618,31 @@ impl App {
             });
         }
         self.inbox = inbox;
+        if matches!(
+            cmd,
+            Command::React { .. } | Command::Edit { .. } | Command::DeleteMessage { .. }
+        ) {
+            self.options = None;
+            self.editing = None;
+        }
+        if self.picture.as_ref().is_some_and(|p| {
+            !self.current().is_some_and(|c| {
+                c.messages
+                    .iter()
+                    .any(|m| m.id == p.message && m.rich.media.is_some())
+            })
+        }) {
+            self.picture = None;
+        }
+        if self.transfer.as_ref().is_some_and(|t| {
+            !self
+                .inbox
+                .chats
+                .iter()
+                .any(|c| c.id == t.chat && !c.archived)
+        }) {
+            self.transfer = None;
+        }
         if !matches!(cmd, Command::Sync | Command::Read { .. }) {
             self.error.clear()
         }

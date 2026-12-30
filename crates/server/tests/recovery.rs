@@ -410,3 +410,163 @@ fn assistant_sessions() {
     assert_eq!(run(Command::assistant()).created, Some(dm));
     assert_eq!(get(dm).messages.len(), 2);
 }
+
+#[test]
+fn rich_messages_and_resumable_media() {
+    use epistle_protocol::{CHUNK, MAX_MEDIA};
+    use image::{DynamicImage, ImageFormat};
+    let mut lab = Lab {
+        root: std::env::temp_dir().join(Uuid::new_v4().to_string()),
+        addr: TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string(),
+        server: None,
+    };
+    for user in ["Alice", "Bob"] {
+        lab.admin(&["user-add", user]);
+    }
+    lab.start();
+    let a = lab.pair("Alice");
+    let b = lab.pair("Bob");
+    let alice = lab.session(&a);
+    let bob = lab.session(&b);
+    let chat = alice
+        .request(&Create {
+            kind: Kind::Room,
+            title: "Media".into(),
+            members: vec!["Alice".into(), "Bob".into()],
+        })
+        .unwrap()
+        .created
+        .unwrap();
+    let get = |s: &Session| {
+        s.request(&Sync)
+            .unwrap()
+            .chats
+            .into_iter()
+            .find(|c| c.id == chat)
+            .unwrap()
+    };
+    alice
+        .request(&Send {
+            chat,
+            body: "first".into(),
+            reply_to: None,
+        })
+        .unwrap();
+    let first = get(&bob).messages[0].id;
+    bob.request(&Send {
+        chat,
+        body: "reply".into(),
+        reply_to: Some(first),
+    })
+    .unwrap();
+    let edit = Edit {
+        chat,
+        message: first,
+        body: "corrected".into(),
+    };
+    assert!(bob.request(&edit).is_err());
+    alice.request(&edit).unwrap();
+    assert_eq!(get(&bob).messages[0].body, "corrected");
+    let react = React {
+        chat,
+        message: first,
+        emoji: "🎉".into(),
+    };
+    bob.request(&react).unwrap();
+    assert_eq!(get(&alice).messages[0].rich.reactions["Bob"], "🎉");
+    bob.request(&react).unwrap();
+    assert!(get(&alice).messages[0].rich.reactions.is_empty());
+    alice
+        .request(&DeleteMessage {
+            chat,
+            message: first,
+        })
+        .unwrap();
+    let history = get(&bob);
+    assert!(history.messages[0].body.is_empty());
+    assert_eq!(history.messages[1].reply_to, Some(first));
+    assert!(alice.request(&edit).is_err());
+
+    let id = Uuid::new_v4().to_string();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(80, 60)
+        .write_to(&mut buf, ImageFormat::Png)
+        .unwrap();
+    let mut bytes = buf.into_inner();
+    bytes.resize(CHUNK + 8, 0);
+    let total = bytes.len();
+    let upload = |offset: usize| {
+        alice.upload_chunk(
+            chat,
+            &id,
+            offset,
+            total,
+            bytes[offset..(offset + CHUNK).min(total)].to_vec(),
+        )
+    };
+    assert_eq!(upload(0).unwrap(), CHUNK);
+    lab.stop();
+    assert!(upload(CHUNK).is_err());
+    lab.start();
+    assert_eq!(upload(0).unwrap(), CHUNK);
+    assert_eq!(upload(CHUNK).unwrap(), total);
+    assert_eq!(upload(CHUNK).unwrap(), total);
+    let history = get(&bob);
+    assert_eq!(history.messages.len(), 3);
+    let message = history.messages[2].id;
+    assert_eq!(bob.media(chat, message, true).unwrap(), bytes);
+    let thumb = bob.media(chat, message, false).unwrap();
+    assert_eq!(image::guess_format(&thumb).unwrap(), ImageFormat::Png);
+    drop(bob);
+    lab.stop();
+    let bob = lab.session(&b);
+    assert_eq!(bob.media(chat, message, true).unwrap(), bytes);
+    assert_eq!(bob.media(chat, message, false).unwrap(), thumb);
+    lab.start();
+    alice
+        .request(&Remove {
+            chat,
+            user: "Bob".into(),
+        })
+        .unwrap();
+    assert!(
+        !bob.request(&Sync)
+            .unwrap()
+            .chats
+            .iter()
+            .any(|c| c.id == chat)
+    );
+    assert!(bob.media(chat, message, true).is_err());
+    let client = reqwest::blocking::Client::new();
+    for variant in ["thumb", "original"] {
+        let url = format!("http://{}/v2/media/{chat}/{message}/{variant}", lab.addr);
+        assert_eq!(
+            client.get(&url).bearer_auth(&b).send().unwrap().status(),
+            403
+        );
+        assert_eq!(client.get(&url).send().unwrap().status(), 401);
+    }
+    assert!(bob.upload_chunk(chat, &id, 0, 1, vec![1]).is_err());
+    assert!(alice.upload_chunk(chat, &id, 0, 3, vec![1, 2, 3]).is_err());
+    let url = format!(
+        "http://{}/v2/upload/{chat}/{id}/0/{}",
+        lab.addr,
+        MAX_MEDIA + 1
+    );
+    assert_eq!(
+        client
+            .post(url)
+            .bearer_auth(&a)
+            .body("x")
+            .send()
+            .unwrap()
+            .status(),
+        400
+    );
+    alice.request(&DeleteMessage { chat, message }).unwrap();
+    assert!(alice.media(chat, message, true).is_err());
+}

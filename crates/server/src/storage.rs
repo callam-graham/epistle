@@ -15,7 +15,7 @@ struct Event {
 pub struct State {
     pub store: Store,
     pub events: Vec<u64>,
-    receipts: HashMap<String, (String, u64)>,
+    pub(super) receipts: HashMap<String, (String, u64)>,
 }
 impl State {
     pub async fn open(db: &Surreal<Db>) -> Result<Self, Error> {
@@ -159,8 +159,19 @@ impl State {
                 .cloned()
                 .collect(),
         };
+        let patch = match &cmd {
+            Command::Edit { message, .. }
+            | Command::React { message, .. }
+            | Command::DeleteMessage { message, .. } => Some(*message),
+            _ => None,
+        };
         next.apply(user, cmd, epistle_server::devices::now())
             .map_err(|_| Code::BAD_REQUEST)?;
+        if let Some(id) = patch
+            && let Some(m) = next.chats[0].messages.iter_mut().find(|m| m.id == id)
+        {
+            m.rich.revision = self.events.len() as u64 + 1;
+        }
         let chat = target.unwrap_or(next.next);
         self.persist(db, next, chat, key.map(|k| (k, hash))).await
     }

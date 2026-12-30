@@ -5,8 +5,9 @@ use iced::{
         button, checkbox, column, container, responsive, row, scrollable, space, text, text_input,
     },
 };
+use media::Action as Media;
 const ACCENT: Color = color!(0x65deca);
-const MUTED: Color = color!(0xa2b4c6);
+const MUTED: Color = color!(0xadbed0);
 const SIDE: Color = color!(0x101924);
 const PANEL: Color = color!(0x1f3141);
 const WARM: Color = color!(0xffbf85);
@@ -56,6 +57,16 @@ fn action(label: &str, event: Event) -> iced::widget::Button<'_, Event> {
         .style(secondary)
         .padding([8, 11])
         .on_press(event)
+}
+fn reaction_label(emoji: &str) -> &'static str {
+    match emoji {
+        "👍" => "Like",
+        "❤️" => "Love",
+        "😂" => "Laugh",
+        "🎉" => "Celebrate",
+        "👀" => "Watching",
+        _ => "React",
+    }
 }
 fn tag(c: &Chat) -> &'static str {
     match c.kind {
@@ -131,6 +142,38 @@ impl App {
                     .on_press_maybe((!self.busy).then_some(Event::Run(Command::Retry))),
                 )
             }
+            if let Some(t) = &self.transfer {
+                let title = self
+                    .inbox
+                    .chats
+                    .iter()
+                    .find(|c| c.id == t.chat)
+                    .map_or("", |c| c.title.as_str());
+                let mut controls = row![
+                    text(format!(
+                        "Image · {} KiB → {}",
+                        t.data.len().div_ceil(1024),
+                        short(title, 18)
+                    ))
+                    .size(14)
+                ]
+                .spacing(8)
+                .align_y(iced::Center);
+                if t.running {
+                    controls = controls.push(iced::widget::progress_bar(
+                        0.0..=1.0,
+                        t.offset as f32 / t.data.len() as f32,
+                    ));
+                } else {
+                    controls = controls
+                        .push(action(
+                            if !t.failed { "Send image" } else { "Retry" },
+                            Event::Media(Media::Send),
+                        ))
+                        .push(action("Cancel", Event::Media(Media::Cancel)));
+                }
+                body = body.push(container(controls).padding(8));
+            }
             if !self.notice.is_empty() && self.page == Page::Chat {
                 body =
                     body.push(container(text(&self.notice).color(ACCENT).size(14)).padding([8, 14]))
@@ -199,7 +242,12 @@ impl App {
             let draft = self.prefs.drafts.get(&c.id);
             let preview = if let Some(d) = draft {
                 format!("Draft · {}", short(d, 21))
-            } else if let Some(m) = c.messages.last() {
+            } else if let Some(m) = c.messages.iter().rev().find(|m| {
+                self.query.trim().is_empty()
+                    || m.body
+                        .to_lowercase()
+                        .contains(&self.query.trim().to_lowercase())
+            }) {
                 if m.body.is_empty() {
                     "Message deleted".into()
                 } else {
@@ -478,6 +526,12 @@ impl App {
                     .on_press(Event::Run(Command::Expiry { chat, enabled })),
             );
         }
+        let query = self.query.trim().to_lowercase();
+        let matches =
+            !query.is_empty() && !c.title.to_lowercase().contains(&query) && self.jump.is_none();
+        if matches {
+            panel = panel.push(action("Show all messages", Event::Search(String::new())));
+        }
         let mut feed = column![].spacing(14).width(Fill);
         if c.messages.is_empty() {
             feed = feed.push(container(text("No messages yet").color(MUTED)).padding(16))
@@ -498,6 +552,7 @@ impl App {
         for m in c
             .messages
             .iter()
+            .filter(|m| !matches || m.body.to_lowercase().contains(&query))
             .filter(|m| self.jump.is_none_or(|id| m.id >= id))
         {
             let own = m.author == self.inbox.user;
@@ -518,6 +573,12 @@ impl App {
             .align_y(iced::Center)
             .spacing(8);
             if !c.archived && !m.body.is_empty() {
+                header = header.push(
+                    button(text("Actions").size(13))
+                        .style(button::text)
+                        .padding(3)
+                        .on_press(Event::Options(Some(m.id))),
+                );
                 header = header.push(
                     button(text("Reply").size(13))
                         .style(button::text)
@@ -540,6 +601,122 @@ impl App {
             } else {
                 &m.body
             }));
+            if m.rich.edited {
+                bubble = bubble.push(text("Edited").size(12).color(MUTED));
+            }
+            if let Some(file) = &m.rich.media {
+                let id = m.id;
+                if let Some(p) = self.picture.as_ref().filter(|p| p.message == id) {
+                    bubble = bubble.push(
+                        container(
+                            iced::widget::image(p.frame())
+                                .width(iced::Length::Shrink)
+                                .height(iced::Length::Shrink)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .max_height(440),
+                    );
+                    let mut tools = row![action(
+                        if p.original {
+                            "Thumbnail"
+                        } else {
+                            "Open original"
+                        },
+                        Event::Media(Media::Open(id, !p.original))
+                    )]
+                    .spacing(6);
+                    if p.animated() {
+                        tools = tools.push(action(
+                            if p.playing { "Pause GIF" } else { "Play GIF" },
+                            Event::Media(Media::Play),
+                        ))
+                    }
+                    bubble = bubble.push(tools.push(action("Close", Event::Media(Media::Close))));
+                } else {
+                    bubble = bubble.push(
+                        row![
+                            action("Preview", Event::Media(Media::Open(id, false))),
+                            action("Open image", Event::Media(Media::Open(id, true))),
+                            text(format!("{} KiB", file.bytes.div_ceil(1024)))
+                                .color(MUTED)
+                                .size(13)
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                    );
+                }
+            }
+            if !m.rich.reactions.is_empty() {
+                bubble = bubble.push(
+                    text(
+                        m.rich
+                            .reactions
+                            .iter()
+                            .map(|(name, emoji)| format!("{} · {name}", reaction_label(emoji)))
+                            .collect::<Vec<_>>()
+                            .join("   "),
+                    )
+                    .size(14),
+                );
+            }
+            if self.options == Some(m.id) && !m.body.is_empty() && !c.archived {
+                let message = m.id;
+                let close = action("Close", Event::Options(None));
+                if self.confirming {
+                    bubble = bubble.push(
+                        row![
+                            action(
+                                "Delete for everyone",
+                                Event::Run(Command::DeleteMessage { chat, message })
+                            )
+                            .style(button::danger),
+                            close
+                        ]
+                        .spacing(6),
+                    );
+                } else if let Some(value) = &self.editing {
+                    let save = (!value.trim().is_empty() && !self.busy).then(|| {
+                        Event::Run(Command::Edit {
+                            chat,
+                            message,
+                            body: value.clone(),
+                        })
+                    });
+                    bubble = bubble
+                        .push(
+                            text_input("Edit message", value)
+                                .id("edit")
+                                .on_input(Event::Editing)
+                                .on_submit_maybe(save.clone()),
+                        )
+                        .push(row![button("Save edit").on_press_maybe(save), close].spacing(6));
+                } else {
+                    let mut reactions = row![].spacing(4);
+                    for emoji in epistle_protocol::REACTIONS {
+                        reactions = reactions.push(action(
+                            reaction_label(emoji),
+                            Event::Run(Command::React {
+                                chat,
+                                message,
+                                emoji: emoji.into(),
+                            }),
+                        ));
+                    }
+                    bubble = bubble.push(reactions.wrap());
+                    let mut tools = row![close].spacing(6);
+                    if own && m.rich.media.is_none() {
+                        tools = tools.push(action("Edit", Event::Editing(m.body.clone())));
+                    }
+                    if own
+                        || c.kind == Kind::Room
+                            && (c.access.owner == self.inbox.user
+                                || c.access.moderators.contains(&self.inbox.user))
+                    {
+                        tools = tools.push(action("Delete…", Event::Confirm));
+                    }
+                    bubble = bubble.push(tools);
+                }
+            }
             if own {
                 let readers = c
                     .read
@@ -618,6 +795,7 @@ impl App {
             });
             panel = panel.push(
                 row![
+                    action("Paste image", Event::Media(Media::Choose(None))),
                     text_input("Write a message…", draft)
                         .id("draft")
                         .on_input(Event::Draft)
@@ -629,7 +807,7 @@ impl App {
             );
             if !narrow {
                 panel = panel.push(
-                    text("Enter   Send      ·      Ctrl R   Reply      ·      Esc   Back")
+                    text("Drop image   ·   Ctrl Shift V   Paste image   ·   F2   Edit last")
                         .size(12)
                         .color(MUTED),
                 )

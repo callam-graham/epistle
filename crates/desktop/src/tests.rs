@@ -65,6 +65,7 @@ fn reads_and_notifications_follow_visibility() {
         author: "Bob".into(),
         body: "Hi".into(),
         reply_to: None,
+        rich: Default::default(),
         sent_at: 3,
     });
     assert_eq!(unread(&next.chats[1], "Alice"), 2);
@@ -117,5 +118,22 @@ fn preferences_reopen_only_for_the_paired_device() {
     assert!(restored.muted.contains(&2));
     let other: Preferences = open("test-bob").preferences().unwrap();
     assert!(other.drafts.is_empty() && other.replies.is_empty() && other.muted.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn edit_last_uses_own_text_and_preserves_draft() {
+    let mut app = example();
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    app.session = Some(
+        Session::open_with_live("http://127.0.0.1".into(), "test".into(), &dir, false).unwrap(),
+    );
+    apply(&mut app, Event::Select(2));
+    apply(&mut app, Event::Draft("Unsent".into()));
+    let _ = app.shortcut(Key::Named(Named::F2), keyboard::Modifiers::empty());
+    assert_eq!(app.options, Some(4));
+    assert_eq!(app.editing.as_deref(), Some("Yes"));
+    assert_eq!(app.prefs.drafts[&2], "Unsent");
+    drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }

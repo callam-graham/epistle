@@ -75,6 +75,9 @@ impl Cache {
                     .unwrap_or(0);
                 old.messages.retain(|m| m.id > floor);
                 for m in &mut old.messages {
+                    if let Some(updated) = d.patches.iter().find(|p| p.id == m.id) {
+                        *m = updated.clone();
+                    }
                     if d.deleted.contains(&m.id) {
                         m.body.clear()
                     }
@@ -98,6 +101,7 @@ impl Cache {
 
 #[derive(Clone)]
 pub struct Session {
+    media_root: std::path::PathBuf,
     http: Client,
     url: String,
     token: String,
@@ -231,13 +235,14 @@ impl Session {
                 .create(true)
                 .truncate(false)
                 .mode(0o600)
-                .open(root.join(name))?;
+                .open(root.join(&name))?;
             let db = Arc::new(Database::builder().create_file(file)?);
             let dirty = Arc::new(AtomicBool::new(true));
             if live {
                 live::listen(&url, &token, Arc::downgrade(&dirty));
             }
             Ok(Self {
+                media_root: root.join(format!("{name}.media")),
                 http,
                 url,
                 token,
@@ -351,6 +356,7 @@ impl Session {
             if let Some(http) = e.downcast_ref::<reqwest::Error>() {
                 if http.status().is_some_and(|s| s.as_u16() == 401) {
                     Cache::default().save(&self.db)?;
+                    self.trim_media(&Inbox::default());
                     return Err("Device unauthorized".into());
                 }
                 if (http.is_connect()
@@ -369,6 +375,7 @@ impl Session {
                 return Err(e);
             }
         }
+        self.trim_media(&c.inbox);
         c.inbox.pending = c.queue.len();
         c.inbox.failed = c.failed.len();
         c.save(&self.db)?;
@@ -376,3 +383,4 @@ impl Session {
     }
 }
 mod live;
+mod media;

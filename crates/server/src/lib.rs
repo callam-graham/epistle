@@ -54,6 +54,12 @@ impl Store {
             } else {
                 resume.last.get(&c.id).copied().unwrap_or(0)
             };
+            d.patches.extend(
+                page.messages
+                    .iter()
+                    .filter(|m| m.id <= last && m.rich.revision > resume.cursor)
+                    .cloned(),
+            );
             page.messages.retain(|m| m.id > last);
             if page.messages.len() > 64 {
                 page.messages.truncate(64);
@@ -129,7 +135,7 @@ impl Store {
         }
         if matches!(
             cmd,
-            Archive { .. } | Remove { .. } | Wheatley { .. } | DeleteMessage { .. }
+            Edit { .. } | Archive { .. } | Remove { .. } | Wheatley { .. } | DeleteMessage { .. }
         ) {
             c.access.generation += 1;
         }
@@ -179,6 +185,46 @@ impl Store {
                 c.access.since.remove(&target);
                 c.read.remove(&target);
             }
+            Edit { message, body, .. }
+                if !c.archived && !body.trim().is_empty() && body.len() <= 16384 =>
+            {
+                let m = c
+                    .messages
+                    .iter_mut()
+                    .find(|m| {
+                        m.id == message
+                            && message > floor
+                            && m.author == user
+                            && !m.body.is_empty()
+                            && m.rich.media.is_none()
+                    })
+                    .ok_or("cannot edit")?;
+                m.body = body;
+                m.rich.edited = true;
+                if c.kind == Kind::Quick && c.messages.first().is_some_and(|m| m.id == message) {
+                    c.title = c.messages[0]
+                        .body
+                        .trim()
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .chars()
+                        .take(42)
+                        .collect();
+                }
+            }
+            React { message, emoji, .. } if !c.archived && REACTIONS.contains(&emoji.as_str()) => {
+                let m = c
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.id == message && message > floor && !m.body.is_empty())
+                    .ok_or("cannot react")?;
+                if m.rich.reactions.get(user) == Some(&emoji) {
+                    m.rich.reactions.remove(user);
+                } else {
+                    m.rich.reactions.insert(user.into(), emoji);
+                }
+            }
             DeleteMessage { message, .. } => {
                 let m = c
                     .messages
@@ -190,6 +236,7 @@ impl Store {
                     })
                     .ok_or("unknown message")?;
                 m.body.clear();
+                m.rich = Default::default();
                 if c.kind == Kind::Quick
                     && c.messages.first().is_some_and(|first| first.id == message)
                 {
@@ -223,6 +270,7 @@ impl Store {
                     author: user.into(),
                     body,
                     reply_to,
+                    rich: Default::default(),
                     sent_at: now,
                 });
             }

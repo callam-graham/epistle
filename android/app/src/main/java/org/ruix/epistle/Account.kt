@@ -95,6 +95,12 @@ internal object Account {
                 .also { client = it }
     }
 
+    @Synchronized fun upload(ctx: Context, chat: ULong, id: String, offset: Int, total: Int, bytes: ByteArray) =
+        mobile(ctx).upload(chat, id, offset.toUInt(), total.toUInt(), bytes).toInt()
+
+    @Synchronized fun media(ctx: Context, chat: ULong, message: ULong, original: Boolean) =
+        mobile(ctx).media(chat, message, original)
+
     @Synchronized fun needsSync(ctx: Context) = mobile(ctx).needsSync()
 
     @Synchronized

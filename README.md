@@ -36,6 +36,16 @@ Set EPISTLE_SERVER to change the base URL. Multiple tokens can map to one userna
 
 For ruix, run unprivileged in a native container with a private state directory and a separate file for credentials. Use `--listen unix:/run/epistle/http.sock` with a writable runtime directory behind ruix-proxy. Expose only the proxy to WireGuard peers. Keep plain TCP on loopback. Packaging and the Steel service belong in the ruix channel.
 
+## Images and message actions
+
+Use **Actions** on a message to react, edit your own text or delete a message you control. Each person can leave one reaction. Selecting it again removes it. Desktop shows reaction names for compatibility with fonts missing emoji. Quotes use the current message text or a deletion marker. Search scans locally synced titles and messages in the current inbox or archive. Access changes take effect at the next successful sync.
+
+- **Linux** — Drop an image into an open conversation or choose **Paste image** (Ctrl Shift V). Clipboard images require `wl-paste` from wl-clipboard or `xclip` on PATH. Confirm the destination with **Send image** or F8. Use **Preview** for the thumbnail or **Open image** for the original. F2 edits your latest text. Ctrl O opens the latest image and Ctrl G toggles GIF playback.
+- **Android** — Choose **Photo** or share a single image to Epistle from another app. Select a conversation and confirm the recipient. The sending app must grant read access to its content URI. Android loads thumbnails as you scroll.
+- **Both** — GIF playback requires an explicit tap or click. A failed upload can resume with **Retry** while the transfer remains open. Closing the app can discard the local transfer. Re-select the file to start again. Previously viewed previews and originals are available offline until evicted from the 64 MiB per-account disk cache. Offline devices may retain cached copies until they reconnect.
+
+The server accepts JPEG, static PNG and GIF up to 10 MiB, 8,192 pixels per side and 16 million pixels per image. GIFs are limited to 120 frames and 24 million canvas pixels across all frames. The original retains embedded metadata, including any location information. Back up the server's `media/` directory together with the database. Unreferenced originals and thumbnails are collected on a 30-second sweep. Incomplete uploads expire after 24 hours of inactivity.
+
 ## Wheatley preview
 
 Wheatley is still in development. The default server stores questions and shows **Disconnected**. For a local demonstration, append `--fake-wheatley` to the server command above. The built-in adapter labels every answer **Simulation**. It needs no credentials, sends no network requests and cannot execute tools. It responds only to new events. Restarting the server drops pending simulated replies.
@@ -105,6 +115,8 @@ Send one command per `POST /v2/chat`. For sends, generate a new request ID per i
 {"op":"send","chat":2,"body":"Hello","request_id":"example-1"}
 {"op":"send","chat":2,"body":"Hi","reply_to":3,"request_id":"example-2"}
 {"op":"read","chat":2,"through":4}
+{"op":"edit","chat":2,"message":3,"body":"Updated wording"}
+{"op":"react","chat":2,"message":3,"emoji":"👍"}
 {"op":"delete_message","chat":2,"message":3}
 {"op":"remove","chat":2,"user":"bob"}
 {"op":"create","kind":"group","title":"Trip","members":["bob","carol"]}
@@ -120,7 +132,9 @@ An empty member list at room creation makes the room public to the household. Ot
 
 1. Open `/v2/live` with the same authorization header. Each `sync` text frame is a wakeup. The shared client also checks every 15 seconds while active.
 2. Start with `POST /v2/sync` and `{"cursor":0,"last":{}}`. The response lists visible and invited IDs, changed conversations with up to 64 new messages each, deletion IDs, a cursor and a `more` flag.
-3. Merge metadata and pages, clear deleted bodies and drop inaccessible chats. Supply the last local message ID for each conversation, including zero for empty chats, e.g. `{"cursor":8,"last":{"1":4,"2":0}}`. While more pages remain, keep the prior cursor. Commit the final cursor with the merged inbox. On a stale nonzero cursor, restart from empty state.
+3. Merge metadata and pages, replace cached messages by ID from `patches` for edits and reactions, clear deleted bodies and drop inaccessible chats. Supply the last local message ID for each conversation, including zero for empty chats, e.g. `{"cursor":8,"last":{"1":4,"2":0}}`. While more pages remain, keep the prior cursor. Commit the final cursor with the merged inbox. On a stale nonzero cursor, restart from empty state.
+
+Media uses the same bearer token. POST raw chunks of up to 256 KiB to `/v2/upload/{chat}/{uuid}/{offset}/{total}`, using byte offsets and a fresh UUID for each immutable file. Resume at the returned JSON byte offset. The final chunk publishes one message. GET `/v2/media/{chat}/{message}/thumb` or `/v2/media/{chat}/{message}/original` with the message ID. Room access and history boundaries apply to both variants.
 
 The Rust core stores the inbox, cursor and durable send/read queue in redb, isolated by server URL and device credential. Desktop defaults to `~/.local/share/epistle` and respects `EPISTLE_CACHE`. Android uses app-private no-backup storage. Reuse the same credential to reopen the queue. Pending messages retry on reconnection. Failed requests require manual retry. Deleted messages retain their IDs for reply continuity.
 

@@ -59,6 +59,7 @@ mod tests {
                     author: "alice".into(),
                     body: "hello".into(),
                     reply_to: None,
+                    rich: Default::default(),
                     sent_at: 0,
                 })
                 .collect(),
@@ -226,6 +227,7 @@ mod policy_tests {
                 author: "alice".into(),
                 body: body.into(),
                 reply_to: None,
+                rich: Default::default(),
                 sent_at: 0,
             }],
         }

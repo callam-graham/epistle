@@ -14,6 +14,8 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default)]
+    pub rich: Rich,
     pub id: u64,
     pub author: String,
     pub body: String,
@@ -59,6 +61,16 @@ pub struct Inbox {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
+    Edit {
+        chat: u64,
+        message: u64,
+        body: String,
+    },
+    React {
+        chat: u64,
+        message: u64,
+        emoji: String,
+    },
     Wheatley {
         chat: u64,
         mode: Mode,
@@ -137,6 +149,8 @@ pub struct Delta {
     pub simulated: bool,
     #[serde(default)]
     pub invitations: BTreeMap<u64, String>,
+    #[serde(default)]
+    pub patches: Vec<Message>,
     pub deleted: Vec<u64>,
     pub user: String,
     pub cursor: u64,
@@ -158,6 +172,8 @@ impl Command {
         match self {
             Sync | Retry | Create { .. } => None,
             Invite { chat, .. }
+            | Edit { chat, .. }
+            | React { chat, .. }
             | Wheatley { chat, .. }
             | Expiry { chat, .. }
             | Accept { chat }
@@ -215,4 +231,21 @@ impl std::fmt::Display for Mode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.label())
     }
+}
+
+pub const MAX_MEDIA: usize = 10 * 1024 * 1024;
+pub const CHUNK: usize = 256 * 1024;
+pub const REACTIONS: [&str; 5] = ["👍", "❤️", "😂", "🎉", "👀"];
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Rich {
+    pub revision: u64,
+    pub edited: bool,
+    pub reactions: BTreeMap<String, String>,
+    pub media: Option<Media>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Media {
+    pub key: String,
+    pub mime: String,
+    pub bytes: u64,
 }

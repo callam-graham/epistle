@@ -75,8 +75,19 @@ class MainActivity : ComponentActivity() {
         var paired by remember { mutableStateOf(settings().contains("credential")) }
         var inbox by remember { mutableStateOf<Snapshot?>(null) }
         var selected by rememberSaveable {
-            mutableLongStateOf(intent.data?.lastPathSegment?.toLongOrNull() ?: 0L)
+            mutableLongStateOf(if (intent.action == android.content.Intent.ACTION_SEND) 0L else intent.data?.lastPathSegment?.toLongOrNull() ?: 0L)
         }
+        var query by rememberSaveable { mutableStateOf("") }
+        var options by remember(selected) { mutableStateOf<ULong?>(null) }
+        @Suppress("DEPRECATION")
+        var attachment by rememberSaveable {
+            mutableStateOf(if (intent.action == android.content.Intent.ACTION_SEND)
+                intent.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)?.takeIf { it.scheme == "content" }
+                else null)
+        }
+        val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+            ActivityResultContracts.PickVisualMedia()
+        ) { attachment = it }
         var archived by rememberSaveable { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
@@ -105,7 +116,12 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 try {
                     val state = withContext(io) { Account.run(ctx, action) }
+                    val stayAtEnd = latest && query.isBlank()
+                    val previous = chat?.messages?.lastOrNull()?.id
                     inbox = state
+                    if (stayAtEnd && previous != state.chats.find { it.id.toLong() == selected }?.messages?.lastOrNull()?.id) {
+                        timeline.requestScrollToItem(0)
+                    }
                     if (action !is Action.Sync) {
                         dialog = ""
                         error = ""
@@ -146,9 +162,9 @@ class MainActivity : ComponentActivity() {
                 loaded = true
             }
         }
-        LaunchedEffect(running, paired, selected, latest, dialog) {
+        LaunchedEffect(running, paired, selected, latest, dialog, query) {
             Account.viewing =
-                if (running && paired && latest && dialog.isEmpty() && selected != 0L)
+                if (running && paired && query.isBlank() && latest && dialog.isEmpty() && selected != 0L)
                     selected.toULong()
                 else null
         }
@@ -272,17 +288,23 @@ class MainActivity : ComponentActivity() {
                 if (!archived) TextButton({ submit(Action.Assistant) }, enabled = !busy) {
                     Text("Wheatley · Ongoing chat")
                 }
+                if (attachment != null) TextButton({ attachment = null }) { Text("Choose a chat for this image · Cancel") }
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search chats and messages") })
                 inbox?.invitations?.forEach { (id, title) ->
                     OutlinedButton({ submit(Action.Accept(id)) }) { Text("Join $title") }
                 }
                 LazyColumn(Modifier.weight(1f)) {
                     items(
-                        inbox?.chats.orEmpty().filter { it.archived == archived },
+                        inbox?.chats.orEmpty().filter { room ->
+                            room.archived == archived && (room.title.contains(query, true) || room.messages.any { it.body.contains(query, true) })
+                        },
                         key = { it.id.toLong() },
                     ) { item ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable { selected = item.id.toLong() }
+                                .clickable {
+                                    selected = item.id.toLong()
+                                }
                                 .padding(vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -299,7 +321,7 @@ class MainActivity : ComponentActivity() {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    item.messages.lastOrNull()?.body?.ifEmpty { "Message deleted" }
+                                    item.messages.lastOrNull { query.isBlank() || it.body.contains(query, true) }?.body?.ifEmpty { "Message deleted" }
                                         ?: "No messages yet",
                                     color = muted,
                                     maxLines = 1,
@@ -358,13 +380,14 @@ class MainActivity : ComponentActivity() {
                     if (chat.mode != "Off") Text("@Wheatley · ${chat.mode} · $status", color = muted)
                 }
                 if (chat.archived) TextButton({ dialog = "Delete forever?" }) { Text("Delete") }
+                if (query.isNotBlank()) TextButton({ query = "" }) { Text("Showing matches for “$query” · Clear") }
                 LazyColumn(
                     Modifier.weight(1f),
                     state = timeline,
                     reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    items(chat.messages.asReversed(), key = { it.id.toLong() }) { line ->
+                    items(chat.messages.asReversed().filter { query.isBlank() || chat.title.contains(query, true) || it.body.contains(query,true) }, key = { it.id.toLong() }) { line ->
                         val mine = line.author == inbox?.user
                         fun reply() {
                             if (loaded && !chat.archived && line.body.isNotEmpty())
@@ -391,6 +414,8 @@ class MainActivity : ComponentActivity() {
                                     Row {
                                         Text(line.author, Modifier.weight(1f), color = mint)
                                         if (!chat.archived && line.body.isNotEmpty())
+                                            Text("Actions", Modifier.clickable { options = line.id }.padding(horizontal = 6.dp), color = mint)
+                                        if (!chat.archived && line.body.isNotEmpty())
                                             Text(
                                                 "Reply",
                                                 Modifier.clickable { reply() },
@@ -398,7 +423,10 @@ class MainActivity : ComponentActivity() {
                                             )
                                     }
                                     line.quote?.let { Text("↖ $it", color = muted, maxLines = 2) }
-                                    Text(line.body.ifEmpty { "Message deleted" })
+                                    if (line.mime != null) Attachment(chat.id, line)
+                                    else Text(line.body.ifEmpty { "Message deleted" })
+                                    if (line.edited) Text("Edited", color = muted)
+                                    if (line.reactions.isNotEmpty()) Text(line.reactions.entries.joinToString("  ") { "${it.value} ${it.key}" })
                                     if (line.readers.isNotEmpty())
                                         Text(
                                             "Read by " + line.readers.joinToString(),
@@ -427,6 +455,9 @@ class MainActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        TextButton({
+                            picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }, enabled = !busy) { Text("Photo") }
                         OutlinedTextField(
                             draft.body,
                             { save(Draft(it, draft.reply)) },
@@ -442,6 +473,18 @@ class MainActivity : ComponentActivity() {
                             Text("Send")
                         }
                     }
+                }
+            }
+        }
+        if (chat != null && !chat.archived) {
+            attachment?.let { uri ->
+                key(chat.id, uri) {
+                    Transfer(chat, uri, { attachment = null }) { attachment = null; query = ""; submit(Action.Sync) }
+                }
+            }
+            chat.messages.find { it.id == options && it.body.isNotEmpty() }?.let { line ->
+                MessageOptions(chat, line, line.author == inbox?.user, { options = null }) {
+                    if (!busy) { options = null; submit(it) }
                 }
             }
         }

@@ -17,6 +17,20 @@ fn fail(e: impl ToString) -> MobileError {
 }
 #[derive(uniffi::Enum)]
 pub enum Action {
+    Edit {
+        chat: u64,
+        message: u64,
+        body: String,
+    },
+    React {
+        chat: u64,
+        message: u64,
+        emoji: String,
+    },
+    DeleteMessage {
+        chat: u64,
+        message: u64,
+    },
     Sync,
     Retry,
     Direct {
@@ -79,6 +93,9 @@ pub struct Line {
     pub id: u64,
     pub author: String,
     pub body: String,
+    pub mime: Option<String>,
+    pub edited: bool,
+    pub reactions: HashMap<String, String>,
     pub quote: Option<String>,
     pub readers: Vec<String>,
     pub time: u64,
@@ -153,6 +170,22 @@ impl Mobile {
             .queue_notification(chat, through, reply)
             .map_err(fail)
     }
+    pub fn upload(
+        &self,
+        chat: u64,
+        id: String,
+        offset: u32,
+        total: u32,
+        bytes: Vec<u8>,
+    ) -> Result<u32, MobileError> {
+        self.session
+            .upload_chunk(chat, &id, offset as usize, total as usize, bytes)
+            .map(|n| n as u32)
+            .map_err(fail)
+    }
+    pub fn media(&self, chat: u64, message: u64, original: bool) -> Result<Vec<u8>, MobileError> {
+        self.session.media(chat, message, original).map_err(fail)
+    }
     pub fn register_push(&self, endpoint: String) -> Result<(), MobileError> {
         self.session.register_push(&endpoint).map_err(fail)
     }
@@ -176,6 +209,25 @@ impl Mobile {
     pub fn execute(&self, action: Action) -> Result<Snapshot, MobileError> {
         use Action::*;
         let cmd = match action {
+            Edit {
+                chat,
+                message,
+                body,
+            } => Command::Edit {
+                chat,
+                message,
+                body,
+            },
+            React {
+                chat,
+                message,
+                emoji,
+            } => Command::React {
+                chat,
+                message,
+                emoji,
+            },
+            DeleteMessage { chat, message } => Command::DeleteMessage { chat, message },
             Sync => Command::Sync,
             Retry => Command::Retry,
             Direct { user } => Command::Create {
@@ -270,7 +322,11 @@ impl Mobile {
                             format!(
                                 "{} · {}",
                                 q.author,
-                                q.body.chars().take(90).collect::<String>()
+                                if q.body.is_empty() {
+                                    "Deleted".into()
+                                } else {
+                                    q.body.chars().take(90).collect::<String>()
+                                }
                             )
                         });
                     let readers = if m.author == user {
@@ -286,6 +342,9 @@ impl Mobile {
                         id: m.id,
                         author: m.author.clone(),
                         body: m.body.clone(),
+                        edited: m.rich.edited,
+                        reactions: m.rich.reactions.clone().into_iter().collect(),
+                        mime: m.rich.media.as_ref().map(|a| a.mime.clone()),
                         quote,
                         readers,
                         time: m.sent_at,
