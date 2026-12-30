@@ -36,7 +36,7 @@ impl Push {
             .then_some(url)
     }
     pub fn notify(&self, r: &Registry, c: &epistle_protocol::Chat, sender: &str) {
-        if c.kind == epistle_protocol::Kind::Quick {
+        if c.kind.assistant() {
             return;
         }
         for (device, endpoint) in &r.endpoints {

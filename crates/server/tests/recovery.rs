@@ -27,7 +27,13 @@ impl Lab {
         self.start_with_push(None)
     }
     fn start_with_push(&mut self, base: Option<&str>) {
+        self.launch(base, false)
+    }
+    fn launch(&mut self, base: Option<&str>, simulated: bool) {
         let mut server = Command::new(env!("CARGO_BIN_EXE_epistle-server"));
+        if simulated {
+            server.arg("--fake-wheatley");
+        }
         if let Some(base) = base {
             server.args(["--push-base", base]);
         }
@@ -283,4 +289,124 @@ fn push_only_wakes_authorized_recipients_once() {
         .unwrap();
     sleep(Duration::from_millis(150));
     assert!(sink.accept().is_err());
+}
+
+#[test]
+fn assistant_sessions() {
+    use epistle_protocol::{Command, Mode};
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let mut lab = Lab {
+        root,
+        addr: TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string(),
+        server: None,
+    };
+    lab.admin(&["user-add", "Alice"]);
+    lab.admin(&["user-add", "Bob"]);
+    lab.launch(None, true);
+    let alice = lab.session(&lab.pair("Alice"));
+    let bob = lab.session(&lab.pair("Bob"));
+    let run = |cmd| alice.request(&cmd).unwrap();
+    let create = |kind| {
+        run(Create {
+            kind,
+            title: "Test".into(),
+            members: vec![],
+        })
+        .created
+        .unwrap()
+    };
+    let send = |chat, body: &str| {
+        run(Send {
+            chat,
+            body: body.into(),
+            reply_to: None,
+        })
+    };
+    let get = |id| run(Sync).chats.into_iter().find(|c| c.id == id).unwrap();
+    let dm = run(Command::assistant()).created.unwrap();
+    assert_eq!(run(Command::assistant()).created, Some(dm));
+    assert!(run(Sync).simulated);
+    let q = create(Kind::Quick);
+    assert_eq!(get(q).access.expires, None);
+    run(Expiry {
+        chat: q,
+        enabled: true,
+    });
+    assert!(get(q).access.expires.is_some());
+    run(Expiry {
+        chat: q,
+        enabled: false,
+    });
+    send(q, "private canary");
+    run(Archive {
+        chat: q,
+        archived: true,
+    });
+    run(Archive {
+        chat: q,
+        archived: false,
+    });
+    let room = create(Kind::Room);
+    let set = |mode| Wheatley { chat: room, mode };
+    assert!(bob.request(&set(Mode::Proactive)).is_err());
+    send(room, "before join");
+    run(set(Mode::Mentions));
+    send(room, "@Wheatley cancelled");
+    run(set(Mode::Disabled));
+    run(set(Mode::Mentions));
+    send(room, "@WheatleyFake");
+    let other = create(Kind::Quick);
+    send(other, "Question");
+    send(dm, "hello");
+    sleep(Duration::from_millis(900));
+    assert_eq!(get(q).messages.len(), 1);
+    assert_eq!(get(room).messages.len(), 3);
+    for id in [dm, other] {
+        let c = get(id);
+        assert_eq!(c.messages.len(), 2);
+        assert_eq!(c.messages[1].author, "Wheatley");
+        assert_eq!(c.messages[1].reply_to, Some(c.messages[0].id));
+        assert!(c.messages[1].body.contains("Received 1 "));
+    }
+    send(q, "resume");
+    send(room, "@Wheatley hello");
+    sleep(Duration::from_millis(900));
+    for id in [q, room] {
+        assert!(
+            get(id)
+                .messages
+                .last()
+                .unwrap()
+                .body
+                .contains("Received 2 ")
+        );
+    }
+    assert!(
+        !bob.request(&Sync)
+            .unwrap()
+            .chats
+            .iter()
+            .any(|c| c.kind.assistant())
+    );
+    send(q, "delete me");
+    run(DeleteQuick { chat: q });
+    run(set(Mode::Proactive));
+    sleep(Duration::from_millis(900));
+    assert!(
+        get(room)
+            .messages
+            .last()
+            .unwrap()
+            .body
+            .contains("Proactive")
+    );
+    assert!(!run(Sync).chats.iter().any(|c| c.id == q));
+    lab.stop();
+    lab.launch(None, true);
+    assert_eq!(run(Command::assistant()).created, Some(dm));
+    assert_eq!(get(dm).messages.len(), 2);
 }

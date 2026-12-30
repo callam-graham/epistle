@@ -2,7 +2,7 @@
 
 The first goal is simple. Two people can keep a conversation going across Linux and Android, even if a phone loses WireGuard connectivity or the server restarts. The longer-term goal is a household messenger that also serves as the everyday place to talk to Wheatley.
 
-**Phase 3 software implemented.** The physical phone passed the USB trial. WireGuard, real background push, battery and car checks are pending. See the [Android test guide](android/README.md).
+**Phase 4 simulation implemented.** Live Wheatley access awaits a chat-only service identity. The physical phone passed the USB trial. WireGuard, real background push, battery and car checks are pending. See the [Android test guide](android/README.md).
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -88,11 +88,14 @@ The initial scaffold used full inbox polling. Phase 1 replaced that path with a 
 
 ## 4. Wheatley
 
-- [ ] Build against a fake adapter first. Before live use, obtain a dedicated chat-only identity from Wheatley. Keep the daemon's owner credential out of Epistle. Make model unavailability visible without interrupting human chat.
-- [ ] Offer a persistent DM for ongoing work and a new independent session for every quick chat. Bound context to that session. Archive pauses it, restore resumes it, and deletion cancels pending responses.
-- [ ] Keep manual deletion as the default. Offer opt-in expiry with a visible deletion date. Document what remains in backups, provider logs and Wheatley's own storage. Require separate permission for durable memory.
-- [ ] Support disabled, mention-only, conversational and explicitly proactive room modes. Resolve mentions by account ID, deny pre-join history by default and recheck membership before publishing.
-- [ ] Add allowlisted commands and optional web search. Show sources and request explicit permission before sending private content to cloud inference or external search. Keep coding and project management in Wheatley's dedicated app.
+- [x] Build a local fake adapter with explicit simulated and disconnected states. Keep the daemon owner credential out of Epistle.
+- [x] Offer a persistent DM and isolated Quick Chats. Bound context, pause on archive, resume on restore and cancel late replies.
+- [x] Default to manual deletion. Offer seven-day expiry with a visible date and [document retention](README.md#wheatley-preview).
+- [x] Support disabled, mention-only, conversational and proactive room modes. Resolve the reserved account ID, exclude pre-join history and recheck access before publication.
+- [x] Simulate allowlisted commands, one-request consent for cloud and search, and source display. Deny durable memory and privileged tools.
+- [ ] Once Wheatley provides a dedicated chat-only identity, connect the live adapter and test outages. Verify real search citations, provider consent and separate memory authorization before enabling those capabilities.
+
+**Verification.** The [policy tests](crates/wheatley/src/lib.rs) inspect adapter inputs. The [server integration test](crates/server/tests/recovery.rs) covers session isolation, room permissions, delayed responses and restart. The [expiry test](crates/server/src/assistant.rs) reopens the database after deletion. The Linux client and Android 15 emulator shared an ongoing simulated conversation.
 
 **Acceptance test.** Put a unique phrase in one quick chat. Inspect the fake adapter's inputs for another quick chat, a persistent DM and a shared room. None contains that phrase. Restore the original session and verify its own history returns. Remove Wheatley or archive the chat mid-request and verify no late response appears. With cloud access disabled, verify no external request occurs.
 

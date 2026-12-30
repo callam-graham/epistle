@@ -9,6 +9,7 @@ pub enum Kind {
     Group,
     Direct,
     Quick,
+    Assistant,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ impl Chat {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Inbox {
+    #[serde(default)]
+    pub simulated: bool,
     /// Local acknowledgement, never persisted or replayed on a later sync.
     #[serde(skip)]
     pub created: Option<u64>,
@@ -56,6 +59,14 @@ pub struct Inbox {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
+    Wheatley {
+        chat: u64,
+        mode: Mode,
+    },
+    Expiry {
+        chat: u64,
+        enabled: bool,
+    },
     Sync,
     Retry,
     Invite {
@@ -106,6 +117,14 @@ pub enum Command {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Access {
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub joined_after: u64,
+    #[serde(default)]
+    pub generation: u64,
+    #[serde(default)]
+    pub expires: Option<u64>,
     pub public: bool,
     pub owner: String,
     pub moderators: Vec<String>,
@@ -114,6 +133,8 @@ pub struct Access {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Delta {
+    #[serde(default)]
+    pub simulated: bool,
     #[serde(default)]
     pub invitations: BTreeMap<u64, String>,
     pub deleted: Vec<u64>,
@@ -137,6 +158,8 @@ impl Command {
         match self {
             Sync | Retry | Create { .. } => None,
             Invite { chat, .. }
+            | Wheatley { chat, .. }
+            | Expiry { chat, .. }
             | Accept { chat }
             | Moderator { chat, .. }
             | Remove { chat, .. }
@@ -146,5 +169,50 @@ impl Command {
             | Archive { chat, .. }
             | DeleteQuick { chat } => Some(*chat),
         }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Disabled,
+    Mentions,
+    Conversational,
+    Proactive,
+}
+impl Mode {
+    pub const ALL: [Mode; 4] = [
+        Self::Disabled,
+        Self::Mentions,
+        Self::Conversational,
+        Self::Proactive,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => "Off",
+            Self::Mentions => "Mentions",
+            Self::Conversational => "Conversational",
+            Self::Proactive => "Proactive",
+        }
+    }
+}
+impl Kind {
+    pub fn assistant(&self) -> bool {
+        matches!(self, Self::Quick | Self::Assistant)
+    }
+}
+impl Command {
+    pub fn assistant() -> Self {
+        Self::Create {
+            kind: Kind::Assistant,
+            title: "Wheatley".into(),
+            members: vec![],
+        }
+    }
+}
+impl std::fmt::Display for Mode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
     }
 }

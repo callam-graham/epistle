@@ -269,6 +269,9 @@ class MainActivity : ComponentActivity() {
                         Text(if (archived) "Inbox" else "Archive")
                     }
                 }
+                if (!archived) TextButton({ submit(Action.Assistant) }, enabled = !busy) {
+                    Text("Wheatley · Ongoing chat")
+                }
                 inbox?.invitations?.forEach { (id, title) ->
                     OutlinedButton({ submit(Action.Accept(id)) }) { Text("Join $title") }
                 }
@@ -285,7 +288,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (item.quick) "Wheatley" else item.category,
+                                    if (item.quick) "Quick chat" else item.category,
                                     color = mint,
                                     style = MaterialTheme.typography.labelMedium,
                                 )
@@ -325,7 +328,35 @@ class MainActivity : ComponentActivity() {
                             Text(if (chat.archived) "Restore" else "Archive")
                         }
                 }
-                if (chat.quick) Text("Private · Wheatley is not connected", color = muted)
+                val status = if (chat.simulated) "Simulation · /help" else "Disconnected"
+                if (chat.assistant) Text("Private · Wheatley · $status", color = muted)
+                if (chat.quick) {
+                    val date = chat.expires?.let {
+                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'")
+                            .withZone(java.time.ZoneOffset.UTC)
+                            .format(java.time.Instant.ofEpochSecond(it.toLong()))
+                    }
+                    TextButton({ submit(Action.Expiry(chat.id, date == null)) }, enabled = !busy) {
+                        Text(if (date == null) "Auto-delete in 7 days" else "Deletes $date · Keep")
+                    }
+                }
+                if (chat.category == "Room") {
+                    if (chat.owner == inbox?.user) {
+                        var choosing by remember(chat.id) { mutableStateOf(false) }
+                        Box {
+                            TextButton({ choosing = true }, enabled = !busy) { Text("Wheatley · ${chat.mode} ▾") }
+                            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                                listOf("Off", "Mentions", "Conversational", "Proactive").forEachIndexed { index, name ->
+                                    DropdownMenuItem(text = { Text(name) }, onClick = {
+                                        choosing = false
+                                        submit(Action.Wheatley(chat.id, index.toUByte()))
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    if (chat.mode != "Off") Text("@Wheatley · ${chat.mode} · $status", color = muted)
+                }
                 if (chat.archived) TextButton({ dialog = "Delete forever?" }) { Text("Delete") }
                 LazyColumn(
                     Modifier.weight(1f),

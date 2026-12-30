@@ -1,3 +1,4 @@
+mod assistant;
 mod push;
 mod storage;
 use axum::{
@@ -8,7 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use epistle_protocol::{Command, Delta, Inbox, Resume};
-use epistle_server::devices::{Registry, digest};
+use epistle_server::devices::{Registry, digest, now};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use surrealdb::{
@@ -17,6 +18,7 @@ use surrealdb::{
 };
 use tokio::sync::{Mutex, watch};
 struct Server {
+    simulated: bool,
     push: Option<push::Push>,
     root: PathBuf,
     db: Surreal<Db>,
@@ -53,7 +55,9 @@ async fn sync(
 ) -> Result<Json<Delta>, Code> {
     let data = s.data.lock().await;
     let (_, user) = s.identity(&h)?;
-    Ok(Json(data.store.delta(&user, r, &data.events)))
+    let mut delta = data.store.delta(&user, r, &data.events);
+    delta.simulated = s.simulated;
+    Ok(Json(delta))
 }
 async fn write(
     s: Shared,
@@ -83,6 +87,15 @@ async fn write(
         } else {
             None
         };
+        let intro = if let Command::Wheatley {
+            chat,
+            mode: epistle_protocol::Mode::Proactive,
+        } = &cmd
+        {
+            Some(*chat)
+        } else {
+            None
+        };
         let before = data.events.len();
         let id = data.commit(&s.db, &user, cmd, key).await?;
         if data.events.len() != before
@@ -91,6 +104,11 @@ async fn write(
             && let Some(c) = data.store.chats.iter().find(|c| c.id == chat)
         {
             push.notify(&registry, c, &user);
+        }
+        if data.events.len() != before
+            && let Some(chat) = sent.or(intro)
+        {
+            assistant::schedule(s.clone(), chat, intro.is_some(), &data);
         }
         s.changes.send_replace(());
         Ok((id, user))
@@ -131,7 +149,9 @@ async fn chat(
     }
     let data = s.data.lock().await;
     let (_, user) = s.identity(&h)?;
-    Ok(Json(data.store.inbox(&user)))
+    let mut inbox = data.store.inbox(&user);
+    inbox.simulated = s.simulated;
+    Ok(Json(inbox))
 }
 async fn live(
     State(s): State<Shared>,
@@ -226,15 +246,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(())
         })?;
     }
+    if Registry::load(&root)?
+        .users
+        .iter()
+        .any(|u| u.trim().eq_ignore_ascii_case(epistle_wheatley::ACCOUNT))
+    {
+        return Err(
+            "Wheatley is a reserved account. Rename the conflicting account before starting."
+                .into(),
+        );
+    }
     let db = Surreal::new::<SurrealKv>(root.join("database")).await?;
     db.use_ns("epistle").use_db("chat").await?;
     let data = Mutex::new(storage::State::open(&db).await?);
     let state = Arc::new(Server {
+        simulated: args.iter().any(|v| v == "--fake-wheatley"),
         push: arg("--push-base").ok().map(push::Push::new).transpose()?,
         root,
         db,
         data,
         changes: watch::channel(()).0,
+    });
+    assistant::expire(&state, now()).await;
+    let worker = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            assistant::expire(&worker, now()).await;
+        }
     });
     let app = Router::new()
         .route("/v1/chat", post(chat))

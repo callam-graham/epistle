@@ -118,6 +118,20 @@ impl State {
         key: Option<String>,
     ) -> Result<u64, axum::http::StatusCode> {
         use axum::http::StatusCode as Code;
+        if matches!(
+            cmd,
+            Command::Create {
+                kind: Kind::Assistant,
+                ..
+            }
+        ) && let Some(dm) = self
+            .store
+            .chats
+            .iter()
+            .find(|c| c.kind == Kind::Assistant && c.visible(user))
+        {
+            return Ok(dm.id);
+        }
         let target = cmd.target();
         let hash = digest(&serde_json::to_string(&cmd).unwrap());
         if let Some((previous, id)) = key.as_ref().and_then(|k| self.receipts.get(k)) {
@@ -148,12 +162,22 @@ impl State {
         next.apply(user, cmd, epistle_server::devices::now())
             .map_err(|_| Code::BAD_REQUEST)?;
         let chat = target.unwrap_or(next.next);
+        self.persist(db, next, chat, key.map(|k| (k, hash))).await
+    }
+    pub async fn persist(
+        &mut self,
+        db: &Surreal<Db>,
+        next: Store,
+        chat: u64,
+        receipt: Option<(String, String)>,
+    ) -> Result<u64, axum::http::StatusCode> {
+        use axum::http::StatusCode as Code;
         let sequence = self.events.len() as u64 + 1;
         let event = Event {
             sequence,
             chat,
             next: next.next,
-            receipt: key.map(|k| (k, hash, next.next)),
+            receipt: receipt.map(|(k, hash)| (k, hash, next.next)),
         };
         let update = if next.chats.is_empty() {
             format!("DELETE conversation:{chat}")

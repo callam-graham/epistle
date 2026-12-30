@@ -32,9 +32,9 @@ internal object Alerts {
         val prefs = ctx.settings()
         val active = mutableSetOf<String>()
         for (chat in state.chats) {
-            if (chat.quick || chat.archived || chat.unread == 0uL || chat.id == viewing) continue
+            if (chat.assistant || chat.archived || chat.unread == 0uL || chat.id == viewing) continue
             val last =
-                chat.messages.lastOrNull { it.author != state.user && it.body.isNotEmpty() }
+                chat.messages.lastOrNull { it.author != "Wheatley" && it.author != state.user && it.body.isNotEmpty() }
                     ?: continue
             val tag = "chat-${chat.id}"
             active.add(tag)

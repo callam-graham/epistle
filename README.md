@@ -4,7 +4,7 @@
 
 A private messenger for a ruix homelab. Epistle runs one Rust server with an Iced desktop app and a Kotlin/Compose Android app sharing a Rust client through UniFFI.
 
-**Early development.** Try it with disposable data. Both apps can exchange text in General and create private, separate Wheatley quick chats. Quick chats currently store your questions only. No model receives them. Archive closes a session, Restore reopens it and Delete forever removes it from the active database. Archives persist until deleted. Removal does not erase backups.
+**Early development.** Try it with disposable data. Both clients support human messaging and a [local Wheatley simulation](#wheatley-preview). No live model receives your messages.
 
 ## Run locally
 
@@ -36,6 +36,18 @@ Set EPISTLE_SERVER to change the base URL. Multiple tokens can map to one userna
 
 For ruix, run unprivileged in a native container with a private state directory and a separate file for credentials. Use `--listen unix:/run/epistle/http.sock` with a writable runtime directory behind ruix-proxy. Expose only the proxy to WireGuard peers. Keep plain TCP on loopback. Packaging and the Steel service belong in the ruix channel.
 
+## Wheatley preview
+
+Wheatley is still in development. The default server stores questions and shows **Disconnected**. For a local demonstration, append `--fake-wheatley` to the server command above. The built-in adapter labels every answer **Simulation**. It needs no credentials, sends no network requests and cannot execute tools. It responds only to new events. Restarting the server drops pending simulated replies.
+
+Upgrade both clients before opening an ongoing chat. Older clients cannot decode the new `assistant` conversation kind. The account ID `Wheatley` is reserved. Check for conflicting human names before upgrading.
+
+- **Wheatley · Ongoing chat** reopens the same private conversation across devices. **Quick chat** always starts a separate session. Each request uses at most 24 messages and 32 KiB of message bodies from that session.
+- **Archive** pauses a Quick Chat and cancels pending replies. **Restore** resumes its history. **Delete forever** removes the archived conversation from active storage. Manual deletion is the default. **Auto-delete in 7 days** starts a timer immediately, including while archived. **Keep** cancels the displayed deadline. The server sweeps at startup and every 30 seconds.
+- Offline devices can retain copies until they sync. Deletion does not scrub storage media, backups, or logs and memory held by future providers or Wheatley. The simulator has no separate memory. A live integration will require a dedicated chat-only service identity and separate consent for durable memory. Never supply the Wheatley daemon owner credential.
+- Room owners can switch from **Off** to **Mentions** (start a message with the exact account token `@Wheatley`), **Conversational** (every new human message) or **Proactive** (also allows unsolicited messages, demonstrated by an introduction). Members see the mode. Enabling access starts after the latest message. In Mentions mode, earlier messages since enabling access can accompany the mention. Turning access off cancels pending work and resets the history boundary on rejoin. Ownerless rooms such as General stay off.
+- Type `/help` to see the command scope. In private, `/search` and `/cloud` explain consent. Only `/allow-search QUERY` or `/allow-cloud PROMPT` simulates authorization for that one argument, with no accompanying history. The search source is a fixture. Real web search, cloud inference, memory writes, coding and project tools are unavailable.
+
 ## Linux desktop
 
 For a normal installation, start the server, run `target/debug/epistlectl data pair alice` on the server and open `target/debug/epistle-desktop` on Linux. Enter the server URL and the single-use code within five minutes. Use HTTPS through ruix-proxy for remote access. The desktop remembers the URL and device credential in a plaintext, owner-only `device.json` under the cache directory. Use separate cache directories for separate profiles. The environment-based credentials above override the saved device for testing.
@@ -44,7 +56,7 @@ Choose **+ New** to start a direct conversation, group or room. Use exact accoun
 
 The inbox shows unread counts, draft previews and muted conversations. Narrow windows show one pane at a time. **Inbox** returns to the list without discarding a draft. Clicking a quoted reply shows the original and the messages that followed it. **Back to latest** returns to the live conversation. Read receipts advance when online at the latest messages in a focused conversation. Desktop notifications use the session notification service and show conversation titles. Mute applies to this device and leaves unread counts intact.
 
-**Quick chat** opens an independent Wheatley session. Wheatley is still disconnected. **Archive** in the conversation closes it. Use **Archive** in the inbox to search saved sessions by title or message content, restore one or confirm permanent deletion.
+**Quick chat** opens an independent Wheatley session. **Archive** in the conversation closes it. Use **Archive** in the inbox to search saved sessions by title or message content, restore one or confirm permanent deletion.
 
 | Shortcut | Action |
 | --- | --- |

@@ -8,7 +8,9 @@ fn main() -> io::Result<()> {
     let result = Registry::update(Path::new(dir), |r| {
         match args.get(1).map(String::as_str) {
             Some("user-add")
-                if !value.trim().is_empty() && !value.chars().any(char::is_control) =>
+                if !value.trim().eq_ignore_ascii_case("wheatley")
+                    && !value.trim().is_empty()
+                    && !value.chars().any(char::is_control) =>
             {
                 r.users.insert(value.into());
             }

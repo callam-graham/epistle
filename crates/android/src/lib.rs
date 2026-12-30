@@ -31,6 +31,15 @@ pub enum Action {
         public: bool,
     },
     Quick,
+    Assistant,
+    Expiry {
+        chat: u64,
+        enabled: bool,
+    },
+    Wheatley {
+        chat: u64,
+        mode: u8,
+    },
     Invite {
         chat: u64,
         user: String,
@@ -80,6 +89,10 @@ pub struct ThreadView {
     pub title: String,
     pub category: String,
     pub quick: bool,
+    pub assistant: bool,
+    pub simulated: bool,
+    pub expires: Option<u64>,
+    pub mode: String,
     pub archived: bool,
     pub messages: Vec<Line>,
     pub unread: u64,
@@ -187,6 +200,14 @@ impl Mobile {
                     members,
                 }
             }
+            Assistant => Command::assistant(),
+            Expiry { chat, enabled } => Command::Expiry { chat, enabled },
+            Wheatley { chat, mode } => Command::Wheatley {
+                chat,
+                mode: *epistle_protocol::Mode::ALL
+                    .get(mode as usize)
+                    .ok_or_else(|| fail("Unknown mode"))?,
+            },
             Quick => Command::Create {
                 kind: Kind::Quick,
                 title: "New question".into(),
@@ -287,6 +308,10 @@ impl Mobile {
                 id: c.id,
                 title,
                 category: format!("{:?}", c.kind),
+                assistant: c.kind.assistant(),
+                simulated: inbox.simulated,
+                expires: c.access.expires,
+                mode: c.access.mode.label().into(),
                 quick: c.kind == Kind::Quick,
                 archived: c.archived,
                 messages,

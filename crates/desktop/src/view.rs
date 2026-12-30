@@ -63,7 +63,8 @@ fn tag(c: &Chat) -> &'static str {
         Kind::Group => "Group",
         Kind::Room if c.access.public => "Public room",
         Kind::Room => "Private room",
-        Kind::Quick => "Wheatley",
+        Kind::Quick => "Quick chat",
+        Kind::Assistant => "Assistant",
     }
 }
 impl App {
@@ -255,6 +256,11 @@ impl App {
                 action("+ New", Event::New)
             ]
             .align_y(iced::Center),
+            action(
+                "Wheatley  ·  Ongoing chat",
+                Event::Run(Command::assistant())
+            )
+            .width(Fill),
             button(
                 row![
                     text("+  Quick chat").size(15),
@@ -417,8 +423,13 @@ impl App {
             }
             actions = actions.push(action(if muted { "Unmute" } else { "Mute" }, Event::Mute))
         }
-        let subtitle = if c.kind == Kind::Quick {
-            "Private · Wheatley is not connected".into()
+        let status = if self.inbox.simulated {
+            "Simulation · /help"
+        } else {
+            "Disconnected"
+        };
+        let mut subtitle = if c.kind.assistant() {
+            format!("Private · Wheatley · {status}")
         } else if c.access.public {
             "Public room · Everyone on this server".into()
         } else {
@@ -428,12 +439,45 @@ impl App {
                 short(&c.members.join(", "), if narrow { 26 } else { 65 })
             )
         };
+        if c.kind == Kind::Room && c.access.mode != epistle_protocol::Mode::Disabled {
+            subtitle.push_str(&format!(" · @Wheatley · {} · {status}", c.access.mode));
+        }
         let mut panel = column![
             actions,
             text(short(&c.title, if narrow { 34 } else { 70 })).size(23),
             text(subtitle).size(14).color(MUTED)
         ]
         .spacing(10);
+        let chat = c.id;
+        if c.kind == Kind::Room && c.access.owner == self.inbox.user {
+            panel = panel.push(
+                row![
+                    text("Wheatley").size(14),
+                    iced::widget::pick_list(
+                        epistle_protocol::Mode::ALL,
+                        Some(c.access.mode),
+                        move |mode| Event::Run(Command::Wheatley { chat, mode })
+                    )
+                    .text_size(14)
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            );
+        }
+        if c.kind == Kind::Quick {
+            let enabled = c.access.expires.is_none();
+            let label = c
+                .access
+                .expires
+                .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+                .map(|t| format!("Deletes {} UTC · Keep", t.format("%Y-%m-%d %H:%M")))
+                .unwrap_or_else(|| "Auto-delete in 7 days".into());
+            panel = panel.push(
+                button(text(label).size(14))
+                    .style(secondary)
+                    .on_press(Event::Run(Command::Expiry { chat, enabled })),
+            );
+        }
         let mut feed = column![].spacing(14).width(Fill);
         if c.messages.is_empty() {
             feed = feed.push(container(text("No messages yet").color(MUTED)).padding(16))

@@ -56,6 +56,7 @@ impl Cache {
     }
     fn merge(&mut self, d: Delta) {
         self.inbox.invitations = d.invitations;
+        self.inbox.simulated = d.simulated;
         self.inbox.user = d.user;
         self.inbox.chats.retain(|c| d.visible.contains(&c.id));
         // Never replay rejected writes after a later re-invitation.
@@ -170,13 +171,14 @@ impl Session {
             .inbox
             .chats
             .iter()
-            .find(|c| c.id == chat && !c.archived && c.kind != epistle_protocol::Kind::Quick)
+            .find(|c| c.id == chat && !c.archived && !c.kind.assistant())
             .ok_or("conversation unavailable")?;
-        if !target
-            .messages
-            .iter()
-            .any(|m| m.id == through && m.author != cache.inbox.user && !m.body.is_empty())
-        {
+        if !target.messages.iter().any(|m| {
+            m.id == through
+                && m.author != "Wheatley"
+                && m.author != cache.inbox.user
+                && !m.body.is_empty()
+        }) {
             return Err("message unavailable".into());
         }
         if let Some(body) = reply {

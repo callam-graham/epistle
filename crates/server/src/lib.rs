@@ -79,7 +79,7 @@ impl Store {
             if title.is_empty() || title.len() > 120 {
                 return Err("invalid title");
             }
-            if kind == Kind::Quick {
+            if kind.assistant() {
                 members.clear()
             }
             if kind != Kind::Room || !members.is_empty() {
@@ -100,7 +100,11 @@ impl Store {
                     ..Default::default()
                 },
                 id: self.next,
-                title: title.into(),
+                title: if kind == Kind::Assistant {
+                    "Wheatley".into()
+                } else {
+                    title.into()
+                },
                 kind,
                 members,
                 archived: false,
@@ -118,7 +122,27 @@ impl Store {
         let admin = owner || c.access.moderators.iter().any(|u| u == user);
         let private = c.kind == Kind::Room && !c.access.public;
         let floor = c.access.since.get(user).copied().unwrap_or(0);
+        if c.access.expires.is_some_and(|deadline| deadline <= now)
+            && !matches!(cmd, DeleteQuick { .. })
+        {
+            return Err("expired");
+        }
+        if matches!(
+            cmd,
+            Archive { .. } | Remove { .. } | Wheatley { .. } | DeleteMessage { .. }
+        ) {
+            c.access.generation += 1;
+        }
         match cmd {
+            Wheatley { mode, .. } if owner && c.kind == Kind::Room => {
+                if c.access.mode == Mode::Disabled {
+                    c.access.joined_after = self.next;
+                }
+                c.access.mode = mode;
+            }
+            Expiry { enabled, .. } if c.kind == Kind::Quick && owner => {
+                c.access.expires = enabled.then_some(now + 7 * 86400);
+            }
             Invite {
                 user: target,
                 history,
